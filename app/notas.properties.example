@@ -1,0 +1,7 @@
+# Copia este archivo como notas.properties
+servidor=https://tu-dominio.es/notas
+token=el-NOTAS_TOKEN-del-servidor
+# id:Nombre:RRGGBB:hash, separados por comas. hash = SHA-256 de "notas:<id>:<PIN de 4 cifras>"
+usuarios=demo:Demo:4F6BED:fb8c2d5574fe1d28ea42ee0467958f6a77376d93cb0a895bedd72045e2ba8281
+# Contraseña de firma.jks (alias "notas"), solo para compilar en release
+claveFirma=

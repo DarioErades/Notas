@@ -27,7 +27,7 @@ Una app hecha con [Claude](https://claude.com/claude-code) para estudiar mi carr
 - **Recortes de PDF**: saca una figura de una hoja de problemas y la reutiliza en cualquier nota.
 - **Varios usuarios**, con carpetas, búsqueda por texto reconocido y descarga en PDF.
 
-> Este repositorio contiene el **servidor**: visor web, API y conector MCP. La app Android de la tablet no está incluida.
+> Este repositorio contiene el **servidor** (visor web, API y conector MCP) y, en [`app/`](app), la **app Android** de la tablet.
 
 ## 📱 En el móvil
 
@@ -90,6 +90,23 @@ CHROMIUM=/usr/bin/chromium node --env-file=.env src/index.js
 Los datos se guardan en `./datos`.
 
 </details>
+
+## ✍️ App de la tablet
+
+En [`app/`](app), hecha con Kotlin y Jetpack Compose. Necesitas JDK 21 y el SDK de Android (API 35), con `ANDROID_HOME` apuntando a él.
+
+```bash
+cd app
+cp notas.properties.example notas.properties
+./gradlew assembleDebug
+```
+
+En `notas.properties` van la dirección del servidor, el token y los usuarios con el hash de su PIN. Si no existe, la app se compila con un usuario `demo` y PIN `0000`. El APK queda en `app/app/build/outputs/apk/debug/`.
+
+Para `assembleRelease` hace falta además tu propio `app/firma.jks`, con alias `notas`, y su contraseña en `claveFirma`.
+
+> [!WARNING]
+> El token queda dentro del APK. No publiques los que compiles con el tuyo.
 
 ## 🤖 Conectar Claude
 
@@ -184,6 +201,7 @@ src/
 ├── drive.js              Lectura de Google Drive
 └── appActualizacion.js   Versión y APK de la tablet
 public/                   Visor web instalable y kit de apuntes
+app/                      App Android de la tablet
 ```
 
 No hay base de datos: cada nota es una carpeta con su `meta.json` y una imagen por página. La copia de seguridad es copiar `datos/`.

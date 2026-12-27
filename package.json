@@ -1,0 +1,26 @@
+{
+  "name": "notas-servidor",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node src/index.js"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^0.126.0",
+    "@modelcontextprotocol/sdk": "^1.30.0",
+    "@resvg/resvg-js": "^2.6.2",
+    "chart.js": "^4.5.1",
+    "express": "^5.2.1",
+    "function-plot": "^1.26.0",
+    "katex": "^0.19.0",
+    "mathjax": "^3.2.2",
+    "mermaid": "^12.2.0",
+    "mupdf": "^1.28.1",
+    "pdf-lib": "^1.17.1",
+    "pdfkit": "^0.20.2",
+    "puppeteer-core": "^25.15.0",
+    "rough-notation": "^0.5.1",
+    "roughjs": "^4.6.6",
+    "zod": "^3.25.76"
+  }
+}

@@ -1,0 +1,299 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Notas en vivo</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#4f6bed">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="icon" href="icon-192.png">
+<style>
+  :root { --fondo:#f6f5f2; --panel:#fff; --texto:#1d1d1f; --suave:#6b6b70; --borde:#e4e2dc; --acento:#4f6bed; }
+  @media (prefers-color-scheme: dark) { :root { --fondo:#151517; --panel:#1f1f22; --texto:#ececef; --suave:#9a9aa2; --borde:#2d2d31; --acento:#7c93ff; } }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.45 system-ui, sans-serif; background:var(--fondo); color:var(--texto); display:flex; height:100vh; height:100dvh; }
+  aside { width:300px; flex-shrink:0; background:var(--panel); border-right:1px solid var(--borde); overflow:auto; padding:16px; display:flex; flex-direction:column; }
+  main { flex:1; overflow:auto; padding:24px; }
+  h1 { font-size:18px; margin:0 0 12px; }
+  input { width:100%; padding:8px 10px; border:1px solid var(--borde); border-radius:8px; background:var(--fondo); color:var(--texto); }
+  details { margin-left:10px; } summary { cursor:pointer; padding:3px 0; color:var(--suave); font-weight:600; }
+  .nota { display:block; padding:6px 8px; border-radius:8px; cursor:pointer; }
+  .nota:hover, .nota.activa { background:color-mix(in srgb, var(--acento) 14%, transparent); }
+  .fecha { font-size:12px; color:var(--suave); }
+  .pagina { display:block; max-width:min(100%, 900px); margin:0 auto 24px; border-radius:6px; box-shadow:0 2px 14px #0002; background:#fff; }
+  pre { white-space:pre-wrap; background:var(--panel); border:1px solid var(--borde); padding:12px; border-radius:8px; max-width:900px; margin:0 auto 24px; }
+  .vivo { display:inline-block; width:8px; height:8px; border-radius:50%; background:#2bb673; margin-right:6px; }
+  .cabecera-nota { max-width:900px; margin:0 auto 16px; display:flex; align-items:center; gap:10px; }
+  .cabecera-nota h1 { margin:0; flex:1; min-width:0; overflow-wrap:anywhere; }
+  button.boton { border:1px solid var(--borde); background:var(--panel); color:var(--texto); padding:7px 14px; border-radius:8px; cursor:pointer; font:inherit; white-space:nowrap; }
+  button.boton:hover { background:color-mix(in srgb, var(--acento) 12%, var(--panel)); }
+  button.boton.peligro { color:#c0392b; }
+  button.boton.peligro:hover { background:#c0392b1a; }
+  #btnInstalar { margin-top:12px; }
+  .pagina { cursor: zoom-in; -webkit-user-drag:none; user-select:none; -webkit-touch-callout:none; }
+  .atras { display:none; }
+  /* Móvil: primero la lista de notas y, al elegir una, la nota a pantalla completa con botón para volver */
+  @media (max-width: 700px) {
+    body { flex-direction:column; }
+    aside { width:auto; flex:1; min-height:0; border-right:0; }
+    main { padding:10px; -webkit-overflow-scrolling:touch; }
+    body.con-nota aside { display:none; }
+    body:not(.con-nota) main { display:none; }
+    .atras { display:inline-block; }
+    .cabecera-nota { flex-wrap:wrap; gap:8px; }
+    .cabecera-nota h1 { flex-basis:100%; order:-1; font-size:16px; }
+    #btnFullscreen { display:none; }
+    .pagina { margin-bottom:14px; max-width:100%; }
+    input { font-size:16px; }
+    .nota { padding:10px 8px; }
+  }
+  .zoom-overlay { position:fixed; inset:0; background:#000000d9; z-index:50; display:flex; align-items:center; justify-content:center; overflow:hidden; touch-action:none; }
+  .zoom-overlay img { max-width:none; max-height:none; cursor:grab; user-select:none; }
+  .zoom-cerrar { position:absolute; top:16px; right:16px; background:#ffffff22; border:none; color:#fff; width:40px; height:40px; border-radius:50%; font-size:18px; cursor:pointer; }
+</style>
+</head>
+<body>
+<aside>
+  <h1><span class="vivo"></span>Notas</h1>
+  <input id="buscar" placeholder="Buscar…">
+  <div id="arbol"></div>
+  <button id="btnInstalar" class="boton" hidden>⬇️ Instalar app</button>
+</aside>
+<main id="visor"><p class="fecha">Elige una nota.</p></main>
+<script>
+const clave = "notas-token";
+let token = localStorage.getItem(clave) || prompt("Token del servidor de notas");
+localStorage.setItem(clave, token);
+const api = (ruta, opciones) => fetch(`api/${ruta}`, { ...opciones, headers: { Authorization: `Bearer ${token}`, ...(opciones?.headers || {}) } });
+let notas = [], abierta = null, firma = "", verNota = false;
+// En móvil solo se ve la lista o la nota: esta bandera decide cuál (en escritorio no cambia nada)
+const actualizarVista = () => document.body.classList.toggle("con-nota", verNota && !!abierta);
+
+async function cargar() {
+  const r = await api("notas");
+  if (r.status === 401) { localStorage.removeItem(clave); location.reload(); return; }
+  notas = await r.json();
+  const nueva = notas.map(n => n.id + n.modificada).join();
+  if (nueva === firma) return;
+  firma = nueva;
+  pintarArbol();
+  const actual = notas.find(n => n.id === abierta?.id);
+  if (!actual) { abierta = null; document.getElementById("visor").innerHTML = "<p class='fecha'>Elige una nota.</p>"; }
+  else if (actual.modificada !== abierta.modificada) abrir(actual);
+}
+
+function pintarArbol() {
+  actualizarVista();
+  const q = document.getElementById("buscar").value.toLowerCase();
+  const raiz = { hijos: {}, notas: [] };
+  for (const n of notas) {
+    const texto = [...(n.ruta || []), n.titulo, ...(n.paginas || []).map(p => p.texto)].join(" ").toLowerCase();
+    if (q && !texto.includes(q)) continue;
+    let nodo = raiz;
+    for (const c of ["👤 " + n.usuario, ...(n.ruta || [])]) nodo = nodo.hijos[c] ??= { hijos: {}, notas: [] };
+    nodo.notas.push(n);
+  }
+  const html = (nodo) =>
+    Object.entries(nodo.hijos).map(([nombre, h]) => `<details open><summary>${nombre.startsWith("👤") ? "" : "📁 "}${esc(nombre)}</summary>${html(h)}</details>`).join("") +
+    nodo.notas.map(n => `<a class="nota ${n.id === abierta?.id ? "activa" : ""}" data-id="${n.id}">${esc(n.titulo || "Sin título")}<div class="fecha">${new Date(n.modificada).toLocaleString()}</div></a>`).join("");
+  const arbol = document.getElementById("arbol");
+  arbol.innerHTML = html(raiz);
+  arbol.querySelectorAll(".nota").forEach(a => a.onclick = () => { verNota = true; abrir(notas.find(n => n.id === a.dataset.id)); });
+}
+
+async function abrir(nota) {
+  abierta = nota;
+  pintarArbol();
+  const visor = document.getElementById("visor");
+  const anteriores = Array.from(visor.querySelectorAll("img")).map(i => i.src);
+  const imagenes = await Promise.all(Array.from({ length: nota.numPaginas }, async (_, i) => {
+    const r = await api(`notas/${nota.id}/paginas/${i + 1}.png?usuario=${nota.usuario}&t=${nota.modificada}`);
+    if (!r.ok) return null;
+    const url = URL.createObjectURL(await r.blob());
+    // Se decodifica antes de pintarla: si no, el fondo desaparece un instante mientras carga
+    await new Promise(listo => { const previa = new Image(); previa.onload = previa.onerror = listo; previa.src = url; });
+    return url;
+  }));
+  const texto = (nota.paginas || []).map(p => p.texto).filter(Boolean).join("\n\n");
+  visor.innerHTML = `
+    <div class="cabecera-nota">
+      <button id="btnAtras" class="boton atras">← Notas</button>
+      <h1>${esc([nota.usuario, ...(nota.ruta || []), nota.titulo].join(" / "))}</h1>
+      <button id="btnFullscreen" class="boton" title="Pantalla completa">⛶</button>
+      <button id="btnPdf" class="boton">⬇️ PDF</button>
+      <button id="btnBorrar" class="boton peligro">🗑️ Eliminar</button>
+    </div>` +
+    imagenes.filter(Boolean).map(src => `<img class="pagina" draggable="false" src="${src}">`).join("") +
+    (texto ? `<pre>${esc(texto)}</pre>` : "");
+  anteriores.forEach(src => URL.revokeObjectURL(src));
+  document.getElementById("btnAtras").onclick = () => { verNota = false; actualizarVista(); };
+  document.getElementById("btnPdf").onclick = () => descargarPdf(nota);
+  document.getElementById("btnBorrar").onclick = () => borrarNota(nota);
+  document.getElementById("btnFullscreen").onclick = () => {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else document.documentElement.requestFullscreen().catch(() => {});
+  };
+  visor.querySelectorAll("img.pagina").forEach(img => { img.onclick = () => { if (!arrastroVisor) abrirZoom(img.src); }; });
+  actualizarVista();
+}
+
+// Con ratón, arrastrar sobre la nota la desplaza (antes se "agarraba" la imagen); el táctil ya hace scroll solo
+let arrastroVisor = false;
+(() => {
+  const visor = document.getElementById("visor");
+  visor.addEventListener("dragstart", e => e.preventDefault());
+  visor.addEventListener("pointerdown", e => {
+    if (e.pointerType !== "mouse" || e.button !== 0 || e.target.closest("button, a, input, pre")) return;
+    let y = e.clientY, x = e.clientX, movido = false;
+    arrastroVisor = false;
+    const mover = ev => {
+      if (!movido && Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) < 5) return;
+      movido = arrastroVisor = true;
+      visor.scrollTop -= ev.clientY - y; visor.scrollLeft -= ev.clientX - x;
+      y = ev.clientY; x = ev.clientX;
+      visor.style.cursor = "grabbing";
+    };
+    const soltar = () => {
+      document.removeEventListener("pointermove", mover);
+      document.removeEventListener("pointerup", soltar);
+      visor.style.cursor = "";
+      setTimeout(() => { arrastroVisor = false; }, 0);
+    };
+    document.addEventListener("pointermove", mover);
+    document.addEventListener("pointerup", soltar);
+  });
+})();
+
+// Ver una página a pantalla completa con zoom (rueda o pellizco) y arrastrar para moverse
+function abrirZoom(src) {
+  const overlay = document.createElement("div");
+  overlay.className = "zoom-overlay";
+  const img = document.createElement("img");
+  overlay.append(img, Object.assign(document.createElement("button"), { className: "zoom-cerrar", textContent: "✕", onclick: cerrar }));
+  document.body.appendChild(overlay);
+
+  // La imagen suele tener más resolución que la pantalla: se empieza ajustada por completo
+  // (nunca agrandada) y el zoom de la rueda va desde ahí, nunca por debajo de ese ajuste
+  let escala = 1, escalaAjuste = 1, x = 0, y = 0, arrastrando = false, ix = 0, iy = 0;
+  const aplicar = () => { img.style.transform = `translate(${x}px, ${y}px) scale(${escala})`; };
+  img.onload = () => {
+    escalaAjuste = Math.min(1, (innerWidth * 0.92) / img.naturalWidth, (innerHeight * 0.92) / img.naturalHeight);
+    escala = escalaAjuste;
+    aplicar();
+  };
+  img.src = src;
+
+  function cerrar() {
+    overlay.remove();
+    document.removeEventListener("keydown", teclado);
+  }
+  function teclado(e) { if (e.key === "Escape") cerrar(); }
+  document.addEventListener("keydown", teclado);
+  // Gestos con uno o dos dedos (o ratón): arrastrar mueve, pellizcar hace zoom, doble toque alterna zoom
+  const punteros = new Map();
+  let distanciaPrevia = 0, inicioToque = null, ultimoToque = 0;
+  const zoomEn = (nueva, cx, cy) => {
+    const previa = escala;
+    escala = Math.min(escalaAjuste * 8, Math.max(escalaAjuste, nueva));
+    const rect = img.getBoundingClientRect();
+    x -= (cx - (rect.left + rect.width / 2)) * (escala / previa - 1);
+    y -= (cy - (rect.top + rect.height / 2)) * (escala / previa - 1);
+    if (escala === escalaAjuste) { x = 0; y = 0; }
+  };
+  const centro = () => {
+    const p = [...punteros.values()];
+    return { x: (p[0].x + p[p.length - 1].x) / 2, y: (p[0].y + p[p.length - 1].y) / 2 };
+  };
+  const distancia = () => {
+    const p = [...punteros.values()];
+    return p.length > 1 ? Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) : 0;
+  };
+  overlay.onpointerdown = e => {
+    if (e.target.closest(".zoom-cerrar")) return;
+    overlay.setPointerCapture(e.pointerId);
+    punteros.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    distanciaPrevia = distancia();
+    inicioToque = punteros.size === 1 ? { x: e.clientX, y: e.clientY, t: Date.now(), objetivo: e.target } : null;
+    img.style.cursor = "grabbing";
+  };
+  overlay.onpointermove = e => {
+    const puntero = punteros.get(e.pointerId);
+    if (!puntero) return;
+    const antes = centro();
+    puntero.x = e.clientX; puntero.y = e.clientY;
+    const ahora = centro();
+    if (inicioToque && Math.hypot(e.clientX - inicioToque.x, e.clientY - inicioToque.y) > 8) inicioToque = null;
+    x += ahora.x - antes.x; y += ahora.y - antes.y;
+    const d = distancia();
+    if (d && distanciaPrevia) zoomEn(escala * (d / distanciaPrevia), ahora.x, ahora.y);
+    distanciaPrevia = d;
+    aplicar();
+  };
+  const soltar = e => {
+    if (!punteros.delete(e.pointerId)) return;
+    distanciaPrevia = distancia();
+    img.style.cursor = "grab";
+    const toque = inicioToque;
+    inicioToque = null;
+    if (!toque || punteros.size || e.type === "pointercancel" || Date.now() - toque.t > 300) return;
+    if (toque.objetivo === overlay) return cerrar();
+    if (Date.now() - ultimoToque < 320) {
+      ultimoToque = 0;
+      zoomEn(escala > escalaAjuste * 1.05 ? escalaAjuste : escalaAjuste * 3, e.clientX, e.clientY);
+      aplicar();
+    } else ultimoToque = Date.now();
+  };
+  overlay.onwheel = e => {
+    e.preventDefault();
+    zoomEn(escala * (1 - e.deltaY * 0.0015), e.clientX, e.clientY);
+    aplicar();
+  };
+  overlay.onpointerup = soltar;
+  overlay.onpointercancel = soltar;
+  img.ondragstart = e => e.preventDefault();
+}
+
+async function descargarPdf(nota) {
+  const r = await api(`notas/${nota.id}/pdf?usuario=${nota.usuario}`);
+  if (!r.ok) return alert("No se pudo generar el PDF");
+  const enlace = document.createElement("a");
+  enlace.href = URL.createObjectURL(await r.blob());
+  enlace.download = (nota.titulo || "Nota") + ".pdf";
+  enlace.click();
+  URL.revokeObjectURL(enlace.href);
+}
+
+async function borrarNota(nota) {
+  const nombre = nota.titulo || "Sin título";
+  if (!confirm(`¿Eliminar «${nombre}»?\n\nTambién se borrará de la tablet la próxima vez que abra la app.`)) return;
+  const r = await api(`notas/${nota.id}?usuario=${nota.usuario}`, { method: "DELETE" });
+  if (!r.ok) return alert("No se pudo eliminar");
+  abierta = null;
+  await cargar();
+}
+
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+document.getElementById("buscar").oninput = pintarArbol;
+cargar();
+setInterval(cargar, 3000);
+
+// Instalable como app (Edge/Chrome): "Instalar" en el menú, o el botón de abajo cuando el navegador lo ofrezca
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+let avisoInstalar = null;
+window.addEventListener("beforeinstallprompt", e => {
+  e.preventDefault();
+  avisoInstalar = e;
+  document.getElementById("btnInstalar").hidden = false;
+});
+document.getElementById("btnInstalar").onclick = async () => {
+  if (!avisoInstalar) return;
+  avisoInstalar.prompt();
+  await avisoInstalar.userChoice;
+  avisoInstalar = null;
+  document.getElementById("btnInstalar").hidden = true;
+};
+window.addEventListener("appinstalled", () => { document.getElementById("btnInstalar").hidden = true; });
+</script>
+</body>
+</html>

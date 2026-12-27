@@ -1,0 +1,26 @@
+services:
+  notas:
+    build: .
+    container_name: notas-servidor
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - ./datos:/datos
+    networks:
+      - coolify
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=coolify"
+      - "traefik.http.middlewares.notas-a-https.redirectscheme.scheme=https"
+      - "traefik.http.routers.notas-http.rule=Host(`vps.darioerades.es`) && PathPrefix(`/notas`)"
+      - "traefik.http.routers.notas-http.entrypoints=http"
+      - "traefik.http.routers.notas-http.middlewares=notas-a-https"
+      - "traefik.http.routers.notas.rule=Host(`vps.darioerades.es`) && PathPrefix(`/notas`)"
+      - "traefik.http.routers.notas.entrypoints=https"
+      - "traefik.http.routers.notas.tls=true"
+      - "traefik.http.routers.notas.tls.certresolver=letsencrypt"
+      - "traefik.http.services.notas.loadbalancer.server.port=3000"
+
+networks:
+  coolify:
+    external: true

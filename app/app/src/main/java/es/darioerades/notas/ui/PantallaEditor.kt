@@ -118,6 +118,7 @@ import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.automirrored.outlined.ShowChart
 import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.TextFields
 import androidx.compose.material.icons.outlined.ViewInAr
 import androidx.compose.material3.Button
@@ -189,6 +190,7 @@ import es.darioerades.notas.datos.Herramienta
 import es.darioerades.notas.datos.Texto
 import es.darioerades.notas.datos.Trazo
 import es.darioerades.notas.datos.Utensilio
+import es.darioerades.notas.lienzo.AreaFijada
 import es.darioerades.notas.lienzo.Geometria
 import es.darioerades.notas.lienzo.LienzoView
 import es.darioerades.notas.lienzo.Vista
@@ -262,6 +264,9 @@ private val FIGURAS = listOf(
     TipoFigura.EJES_3D to Icons.Outlined.ViewInAr,
 )
 
+// Lo que se dejó fijo arriba en cada nota, para reponerlo al volver a ella mientras la app siga abierta
+private val areasFijadas = mutableMapOf<String, AreaFijada>()
+
 private fun nombreFigura(tipo: TipoFigura) = when (tipo) {
     TipoFigura.LINEA_DISCONTINUA -> "Línea discontinua"
     TipoFigura.EJES_2D -> "Ejes 2D"
@@ -286,6 +291,7 @@ fun PantallaEditor(app: Aplicacion, notaId: String, alSalir: () -> Unit) {
     var puedeDeshacer by remember { mutableStateOf(false) }
     var puedeRehacer by remember { mutableStateOf(false) }
     var rectSeleccion by remember { mutableStateOf<RectF?>(null) }
+    var rectFijada by remember { mutableStateOf<RectF?>(null) }
     var tamanoTexto by remember { mutableStateOf<Float?>(null) }
     var fondo by remember { mutableStateOf(Fondo.RAYAS) }
     var documentoActual by remember { mutableStateOf<Documento?>(null) }
@@ -575,7 +581,7 @@ fun PantallaEditor(app: Aplicacion, notaId: String, alSalir: () -> Unit) {
     LaunchedEffect(notaId) {
         val documento = withContext(Dispatchers.IO) { app.leerDocumento(notaId) }
         val vista = nota.takeIf { it.zoom > 0f }?.let { Vista(it.zoom, it.scrollX, it.scrollY, it.pagina) }
-        lienzo.cargar(documento, vista)
+        lienzo.cargar(documento, vista, areasFijadas[notaId])
         fondo = documento.fondo
         documentoActual = documento
     }
@@ -595,6 +601,7 @@ fun PantallaEditor(app: Aplicacion, notaId: String, alSalir: () -> Unit) {
         ciclo.addObserver(observador)
         onDispose {
             ciclo.removeObserver(observador)
+            if (documentoActual != null) lienzo.fijada?.let { areasFijadas[notaId] = it } ?: areasFijadas.remove(notaId)
             if (app.sincronizador.notaAbierta == notaId) app.sincronizador.notaAbierta = null
             guardarVista()
         }
@@ -631,6 +638,10 @@ fun PantallaEditor(app: Aplicacion, notaId: String, alSalir: () -> Unit) {
             override fun alCambiarSeleccion(rectPantalla: RectF?) {
                 rectSeleccion = rectPantalla
                 tamanoTexto = lienzo.seleccionActual()?.textos?.takeIf { it.isNotEmpty() }?.map { it.tamano }?.average()?.toFloat()
+            }
+
+            override fun alCambiarFijada(rectPantalla: RectF?) {
+                rectFijada = rectPantalla
             }
 
             override fun alCambiarPagina(actual: Int, total: Int) {
@@ -946,9 +957,23 @@ fun PantallaEditor(app: Aplicacion, notaId: String, alSalir: () -> Unit) {
                 )
             }
 
+            rectFijada?.let { r ->
+                val lado = 36.dp
+                val x = with(LocalDensity.current) { (r.right + 4.dp.toPx()).coerceAtMost(maxWidth.toPx() - (lado + 4.dp).toPx()) }
+                Surface(
+                    onClick = lienzo::quitarFijada,
+                    shape = CircleShape,
+                    tonalElevation = 4.dp,
+                    shadowElevation = 4.dp,
+                    modifier = Modifier.offset { IntOffset(x.roundToInt(), r.top.roundToInt()) }.size(lado),
+                ) { Icon(Icons.Outlined.Close, "Dejar de fijar", Modifier.padding(8.dp)) }
+            }
+
             rectSeleccion?.let { r ->
+                // Con el cuadrado se puede marcar una zona sin nada seleccionable (el enunciado de un PDF): solo se puede fijar
+                val soloArea = lienzo.seleccionActual() == null
                 val densidad = LocalDensity.current
-                val anchoBarra = with(densidad) { (if (tamanoTexto != null) 480.dp else 340.dp).toPx() }
+                val anchoBarra = with(densidad) { (if (soloArea) 220.dp else if (tamanoTexto != null) 580.dp else 440.dp).toPx() }
                 val altoBarra = with(densidad) { 56.dp.toPx() }
                 val maximoX = with(densidad) { maxWidth.toPx() } - anchoBarra
                 val x = r.left.coerceIn(0f, max(0f, maximoX))
@@ -959,7 +984,15 @@ fun PantallaEditor(app: Aplicacion, notaId: String, alSalir: () -> Unit) {
                     shadowElevation = 10.dp,
                     modifier = Modifier.offset { IntOffset(x.roundToInt(), y.roundToInt()) },
                 ) {
-                    Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (soloArea) Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = lienzo::fijarSeleccion) {
+                            Icon(Icons.Outlined.PushPin, null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Fijar arriba")
+                        }
+                        IconButton(onClick = lienzo::quitarSeleccion) { Icon(Icons.Outlined.Close, "Cerrar selección") }
+                    } else Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = lienzo::fijarSeleccion) { Icon(Icons.Outlined.PushPin, "Fijar arriba") }
                         IconButton(onClick = lienzo::borrarSeleccion) { Icon(Icons.Outlined.Delete, "Borrar") }
                         IconButton(onClick = { lienzo.copiarSeleccion(); avisar("Copiado") }) { Icon(Icons.Outlined.ContentCopy, "Copiar") }
                         IconButton(onClick = lienzo::duplicarSeleccion) { Icon(Icons.Outlined.CopyAll, "Duplicar") }

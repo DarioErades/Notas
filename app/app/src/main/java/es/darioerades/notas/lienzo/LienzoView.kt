@@ -45,9 +45,8 @@ data class SeleccionLienzo(val pagina: Int, val contenido: Contenido, val limite
 /** Zoom y desplazamiento de la vista, para recordarlos entre notas */
 data class Vista(val escala: Float, val despX: Float, val despY: Float, val pagina: Int = 0)
 
-/** Área de una página que se queda a la vista arriba aunque se desplace la nota, al zoom y a la
- * distancia del borde izquierdo (x, en píxeles) con los que se fijó */
-data class AreaFijada(val pagina: Int, val area: RectF, val escala: Float, val x: Float)
+/** Área de una página que se queda a la vista aunque se desplace la nota, con su zoom y su sitio en la pantalla (en píxeles) */
+data class AreaFijada(val pagina: Int, val area: RectF, val escala: Float, val x: Float, val y: Float = 0f)
 
 class LienzoView(contexto: Context, private val render: Renderizador) : View(contexto) {
 
@@ -105,7 +104,7 @@ class LienzoView(contexto: Context, private val render: Renderizador) : View(con
     private var zoomBloqueado = false
 
     private enum class GestoDedos { NINGUNO, BORRAR, LAZO, VISTA, MOVER, VERTICE, IGNORADO }
-    private enum class AccionLapiz { NINGUNA, DIBUJAR, FIGURA, BORRAR, LAZO, MOVER, ESCALAR, ESCALAR_ANCHO, VERTICE }
+    private enum class AccionLapiz { NINGUNA, DIBUJAR, FIGURA, BORRAR, LAZO, MOVER, ESCALAR, ESCALAR_ANCHO, VERTICE, MOVER_FIJADA, ESCALAR_FIJADA }
 
     private var gesto = GestoDedos.NINGUNO
     private val dedos = HashMap<Int, PointF>()
@@ -139,7 +138,11 @@ class LienzoView(contexto: Context, private val render: Renderizador) : View(con
     private var areaElegida: Pair<Int, RectF>? = null
     var fijada: AreaFijada? = null
         private set
-    // El botón de soltarla solo sale al tocarla con el lápiz, y se esconde solo
+    // Cómo estaba al empezar a arrastrarla con el lápiz, y dónde se la cogió
+    private var fijadaAntes: AreaFijada? = null
+    private var agarreFijada = PointF()
+    private var fijadaArrastrada = false
+    // El botón de soltarla y el asa de escalarla solo salen al tocarla con el lápiz, y se esconden solos
     private var soltarVisible = false
     private val esconderSoltar = Runnable { mostrarSoltar(false) }
     // El área fijada se pinta una vez y se reutiliza mientras no cambie lo que muestra
@@ -147,6 +150,7 @@ class LienzoView(contexto: Context, private val render: Renderizador) : View(con
     private var paginaPintada: Pagina? = null
     private var fondoPintado: Fondo? = null
     private var oscuroPintado = false
+    private val pinturaEstirar = Paint(Paint.FILTER_BITMAP_FLAG)
     private var movDx = 0f
     private var movDy = 0f
     private var movFactor = 1f
@@ -181,7 +185,7 @@ class LienzoView(contexto: Context, private val render: Renderizador) : View(con
 
     // region Documento e historial
 
-    fun cargar(doc: Documento, vista: Vista? = null, fijadaAntes: AreaFijada? = null) {
+    fun cargar(doc: Documento, vista: Vista? = null, areaFijada: AreaFijada? = null) {
         documento = conPaginaLibre(doc)
         paginaActiva = 0
         centrosPizarra.clear()
@@ -190,7 +194,7 @@ class LienzoView(contexto: Context, private val render: Renderizador) : View(con
         seleccion = null
         areaElegida = null
         mostrarSoltar(false)
-        fijada = fijadaAntes?.takeIf { it.pagina in documento.paginas.indices }
+        fijada = areaFijada?.takeIf { it.pagina in documento.paginas.indices }
         paginaPintada = null
         paginaPendiente = null
         ultimaVista = null
@@ -708,7 +712,7 @@ class LienzoView(contexto: Context, private val render: Renderizador) : View(con
             ?: seleccion?.let { it.pagina to RectF(it.limites).apply { inset(-16f, -16f) } }
             ?: return
         soltarSeleccion()
-        fijada = AreaFijada(pagina, area, escala, (area.left + documento.izquierda(pagina)) * escala + despX)
+        fijada = AreaFijada(pagina, area, min(escala, height * 0.4f / area.height()), (area.left + documento.izquierda(pagina)) * escala + despX)
         paginaPintada = null
         recolocarTrasFijar()
     }
@@ -753,7 +757,7 @@ class LienzoView(contexto: Context, private val render: Renderizador) : View(con
     }
 
     private fun escalaFijada(f: AreaFijada) =
-        minOf(f.escala, width / f.area.width(), height * 0.4f / f.area.height())
+        minOf(f.escala, width / f.area.width(), height / f.area.height())
 
     /** Dónde se pinta el área fijada en la pantalla */
     private fun rectFijada(): RectF? {
@@ -762,17 +766,89 @@ class LienzoView(contexto: Context, private val render: Renderizador) : View(con
         val e = escalaFijada(f)
         val ancho = f.area.width() * e
         val izquierda = f.x.coerceIn(0f, max(0f, width - ancho))
-        return RectF(izquierda, 0f, izquierda + ancho, f.area.height() * e)
+        val alto = f.area.height() * e
+        val arriba = f.y.coerceIn(0f, max(0f, height - alto))
+        return RectF(izquierda, arriba, izquierda + ancho, arriba + alto)
+    }
+
+    /** El asa de escalar, en la esquina de abajo a la derecha y siempre dentro de la pantalla */
+    private fun asaFijada(r: RectF) = PointF(min(r.right, width - 12 * densidad), min(r.bottom, height - 12 * densidad))
+
+    /** Coge el área fijada si el lápiz ha bajado sobre ella o sobre su asa */
+    private fun agarrarFijada(sx: Float, sy: Float): Boolean {
+        val r = rectFijada() ?: return false
+        val asa = asaFijada(r)
+        accion = when {
+            soltarVisible && hypot(asa.x - sx, asa.y - sy) < 28 * densidad -> AccionLapiz.ESCALAR_FIJADA
+            r.contains(sx, sy) -> AccionLapiz.MOVER_FIJADA
+            else -> return false
+        }
+        fijadaAntes = fijada
+        agarreFijada.set(sx, sy)
+        fijadaArrastrada = false
+        removeCallbacks(esconderSoltar)
+        // Se parte de donde se ve, que puede no ser donde se dejó si la pantalla ha cambiado de tamaño
+        fijada = fijada?.let { it.copy(escala = escalaFijada(it), x = r.left, y = r.top) }
+        return true
+    }
+
+    private fun arrastrarFijada(sx: Float, sy: Float) {
+        val f = fijada ?: return
+        val r = rectFijada() ?: return
+        if (!fijadaArrastrada) {
+            // Hasta que no se mueve un poco es un toque
+            if (hypot(sx - agarreFijada.x, sy - agarreFijada.y) < 6 * densidad) return
+            fijadaArrastrada = true
+            agarreFijada.set(sx, sy)
+            return
+        }
+        fijada = if (accion == AccionLapiz.MOVER_FIJADA) f.copy(
+            x = (f.x + sx - agarreFijada.x).coerceIn(0f, max(0f, width - r.width())),
+            y = (f.y + sy - agarreFijada.y).coerceIn(0f, max(0f, height - r.height())),
+        ) else {
+            val antes = hypot(agarreFijada.x - r.left, agarreFijada.y - r.top)
+            val maxima = min((width - r.left) / f.area.width(), (height - r.top) / f.area.height())
+            val minima = min(maxima, 80 * densidad / f.area.width())
+            f.copy(escala = (f.escala * hypot(sx - r.left, sy - r.top) / max(antes, 1f)).coerceIn(minima, maxima))
+        }
+        agarreFijada.set(sx, sy)
+        notificarFijada()
+    }
+
+    private fun soltarArrastreFijada() {
+        val eraToque = !fijadaArrastrada
+        fijadaAntes = null
+        fijadaArrastrada = false
+        accion = AccionLapiz.NINGUNA
+        // Un toque enseña o esconde los controles; tras arrastrarla se quedan un momento a mano
+        mostrarSoltar(if (eraToque) !soltarVisible else true)
+        if (!eraToque) recolocarTrasFijar()
     }
 
     private fun enFijada(sx: Float, sy: Float) = rectFijada()?.contains(sx, sy) == true
 
-    /** Hueco sobre la primera página: con un área fijada baja, para que no tape el principio de la hoja */
-    private fun margenArriba() = 24 * densidad + (rectFijada()?.bottom ?: 0f)
+    /** Hueco sobre la primera página: con un área fijada arriba baja, para que no tape el principio de la hoja */
+    private fun margenArriba() = 24 * densidad + (rectFijada()?.takeIf { it.top < 24 * densidad }?.bottom ?: 0f)
 
     private fun dibujarFijada(canvas: Canvas) {
         val f = fijada ?: return
         val r = rectFijada() ?: return
+        dibujarCopiaFijada(canvas, f, r)
+        if (!soltarVisible) return
+        val asa = asaFijada(r)
+        pintura.style = Paint.Style.FILL
+        pintura.color = colorAcento
+        canvas.drawCircle(asa.x, asa.y, 9 * densidad, pintura)
+        pintura.color = 0xFFFFFFFF.toInt()
+        canvas.drawCircle(asa.x, asa.y, 4 * densidad, pintura)
+    }
+
+    private fun dibujarCopiaFijada(canvas: Canvas, f: AreaFijada, r: RectF) {
+        // Mientras se escala se estira la copia que ya hay; al soltar se vuelve a pintar nítida
+        if (accion == AccionLapiz.ESCALAR_FIJADA) bitmapFijada?.let {
+            canvas.drawBitmap(it, null, r, pinturaEstirar)
+            return
+        }
         val pagina = documento.paginas.getOrNull(f.pagina) ?: return
         val ancho = r.width().roundToInt().coerceAtLeast(1)
         val alto = r.height().roundToInt().coerceAtLeast(1)
@@ -951,11 +1027,8 @@ class LienzoView(contexto: Context, private val render: Renderizador) : View(con
             idLapiz = id
             ultimoLapiz = e.eventTime
             requestUnbufferedDispatch(e)
-            // Sobre el área fijada no se escribe: es una copia, y el trazo iría a lo que tapa
-            if (enFijada(e.getX(i), e.getY(i))) {
-                accion = AccionLapiz.NINGUNA
-                mostrarSoltar(!soltarVisible)
-            } else {
+            // Sobre el área fijada no se escribe (es una copia, y el trazo iría a lo que tapa): se mueve o se escala
+            if (!agarrarFijada(e.getX(i), e.getY(i))) {
                 if (soltarVisible) mostrarSoltar(false)
                 empezarLapiz(e, i)
             }
@@ -1317,6 +1390,7 @@ class LienzoView(contexto: Context, private val render: Renderizador) : View(con
                 notificarSeleccion()
             }
             AccionLapiz.VERTICE -> moverVertice(sx, sy)
+            AccionLapiz.MOVER_FIJADA, AccionLapiz.ESCALAR_FIJADA -> arrastrarFijada(sx, sy)
             AccionLapiz.ESCALAR_ANCHO -> {
                 val texto = textoUnicoSeleccionado() ?: return
                 movAnchoExtra = max(lx - agarreX, anchoMinimoTexto(texto) - texto.ancho)
@@ -1415,6 +1489,7 @@ class LienzoView(contexto: Context, private val render: Renderizador) : View(con
             }
             AccionLapiz.ESCALAR, AccionLapiz.ESCALAR_ANCHO -> aplicarTransformacionSeleccion()
             AccionLapiz.VERTICE -> aplicarEdicionFigura()
+            AccionLapiz.MOVER_FIJADA, AccionLapiz.ESCALAR_FIJADA -> soltarArrastreFijada()
             AccionLapiz.NINGUNA -> Unit
         }
         accion = AccionLapiz.NINGUNA
@@ -1426,6 +1501,11 @@ class LienzoView(contexto: Context, private val render: Renderizador) : View(con
 
     private fun cancelarLapiz() {
         if (accion == AccionLapiz.BORRAR) revertirGesto()
+        fijadaAntes?.let {
+            fijada = it
+            fijadaAntes = null
+            mostrarSoltar(false)
+        }
         asaArrastrada = -1; figuraEditada = null
         movDx = 0f; movDy = 0f; movFactor = 1f; movAnchoExtra = 0f
         accion = AccionLapiz.NINGUNA

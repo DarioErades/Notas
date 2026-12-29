@@ -291,7 +291,7 @@ fun PantallaEditor(app: Aplicacion, notaId: String, alSalir: () -> Unit) {
     var puedeDeshacer by remember { mutableStateOf(false) }
     var puedeRehacer by remember { mutableStateOf(false) }
     var rectSeleccion by remember { mutableStateOf<RectF?>(null) }
-    var rectFijada by remember { mutableStateOf<RectF?>(null) }
+    var rectSoltar by remember { mutableStateOf<RectF?>(null) }
     var tamanoTexto by remember { mutableStateOf<Float?>(null) }
     var fondo by remember { mutableStateOf(Fondo.RAYAS) }
     var documentoActual by remember { mutableStateOf<Documento?>(null) }
@@ -640,8 +640,8 @@ fun PantallaEditor(app: Aplicacion, notaId: String, alSalir: () -> Unit) {
                 tamanoTexto = lienzo.seleccionActual()?.textos?.takeIf { it.isNotEmpty() }?.map { it.tamano }?.average()?.toFloat()
             }
 
-            override fun alCambiarFijada(rectPantalla: RectF?) {
-                rectFijada = rectPantalla
+            override fun alPedirSoltarFijada(rectPantalla: RectF?) {
+                rectSoltar = rectPantalla
             }
 
             override fun alCambiarPagina(actual: Int, total: Int) {
@@ -957,7 +957,7 @@ fun PantallaEditor(app: Aplicacion, notaId: String, alSalir: () -> Unit) {
                 )
             }
 
-            rectFijada?.let { r ->
+            rectSoltar?.let { r ->
                 val lado = 36.dp
                 val x = with(LocalDensity.current) { (r.right + 4.dp.toPx()).coerceAtMost(maxWidth.toPx() - (lado + 4.dp).toPx()) }
                 Surface(
@@ -965,7 +965,7 @@ fun PantallaEditor(app: Aplicacion, notaId: String, alSalir: () -> Unit) {
                     shape = CircleShape,
                     tonalElevation = 4.dp,
                     shadowElevation = 4.dp,
-                    modifier = Modifier.offset { IntOffset(x.roundToInt(), r.top.roundToInt()) }.size(lado),
+                    modifier = Modifier.offset { IntOffset(x.roundToInt(), (r.top + 4.dp.toPx()).roundToInt()) }.size(lado),
                 ) { Icon(Icons.Outlined.Close, "Dejar de fijar", Modifier.padding(8.dp)) }
             }
 

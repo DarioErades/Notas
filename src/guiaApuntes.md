@@ -9,7 +9,7 @@ Flujo recomendado: escribe el HTML → `previsualizar_apuntes` (mira las imágen
 de página feos, huecos) → `crear_apuntes`. Si quieres añadir luego trazos encima de una página concreta, `escribir_en_nota`.
 
 **En una pizarra infinita** (para copiar enunciados con buen formato): `crear_apuntes` con `notaId` de la pizarra pega
-el HTML como una sola imagen transparente, sin papel, pie ni saltos de página, debajo de lo último que haya (o en `x`/`y`).
+el HTML como una sola imagen transparente, sin papel, pie ni saltos de página, debajo de lo último que haya (o en `pagina` y `x`/`y`; las páginas nuevas de la pizarra se crean con `crear_paginas_pizarra`).
 Revísalo antes con `previsualizar_apuntes` y `pizarra: true`. Mejor contenido corto (un enunciado, una caja) que apuntes enteros.
 
 ## Opciones de página

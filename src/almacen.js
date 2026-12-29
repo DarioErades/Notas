@@ -138,24 +138,51 @@ async function leerAdiciones() {
   }
 }
 
-export async function anadirContenido(usuario, id, item) {
-  const adicion = { adicionId: crypto.randomUUID(), usuario: limpiarUsuario(usuario), notaId: limpiar(id), ts: Date.now(), ...item };
+// Leer y reescribir la cola de uno en uno: varias llamadas de Claude a la vez se pisarían entre sí
+let turno = Promise.resolve();
+function enSerie(fn) {
+  const resultado = turno.then(fn);
+  turno = resultado.catch(() => {});
+  return resultado;
+}
+
+const nuevaAdicion = (usuario, id, item) => ({ adicionId: crypto.randomUUID(), usuario: limpiarUsuario(usuario), notaId: limpiar(id), ts: Date.now(), ...item });
+
+export const anadirContenido = (usuario, id, item) => enSerie(async () => {
+  const adicion = nuevaAdicion(usuario, id, item);
   const lista = await leerAdiciones();
   lista.push(adicion);
   await fs.writeFile(ARCHIVO_ADICIONES, JSON.stringify(lista));
   return adicion;
-}
+});
+
+/** Añade páginas en blanco al final de una pizarra y devuelve sus números. Cada una se pide como "que exista
+ * la página n", así que aplicarla dos veces no crea páginas de más */
+export const crearPaginas = (usuario, id, cantidad) => enSerie(async () => {
+  const archivo = path.join(carpeta(usuario, id), "meta.json");
+  const meta = JSON.parse(await fs.readFile(archivo, "utf8"));
+  const lista = await leerAdiciones();
+  const pedidas = lista.filter(a => a.usuario === limpiarUsuario(usuario) && a.notaId === limpiar(id)).map(a => a.pagina ?? 0);
+  const ultima = Math.max(Number(meta.numPaginas) || 1, ...pedidas);
+  const numeros = Array.from({ length: cantidad }, (_, i) => ultima + 1 + i);
+  lista.push(...numeros.map(pagina => nuevaAdicion(usuario, id, { tipo: "pagina", pagina })));
+  await fs.writeFile(ARCHIVO_ADICIONES, JSON.stringify(lista));
+  // La tablet puede tardar en subir la nota después de aplicarlas: se cuentan ya para no repetir números
+  meta.numPaginas = numeros.at(-1);
+  await fs.writeFile(archivo, JSON.stringify(meta, null, 2));
+  return numeros;
+});
 
 export async function listarAdiciones(usuario) {
   const propio = limpiarUsuario(usuario);
   return (await leerAdiciones()).filter(a => a.usuario === propio);
 }
 
-export async function confirmarAdicion(usuario, adicionId) {
+export const confirmarAdicion = (usuario, adicionId) => enSerie(async () => {
   const propio = limpiarUsuario(usuario);
   const lista = (await leerAdiciones()).filter(a => !(a.usuario === propio && a.adicionId === adicionId));
   await fs.writeFile(ARCHIVO_ADICIONES, JSON.stringify(lista));
-}
+});
 
 export const rutaTexto = meta => [meta.usuario, ...(meta.ruta ?? []), meta.titulo].filter(Boolean).join(" / ");
 

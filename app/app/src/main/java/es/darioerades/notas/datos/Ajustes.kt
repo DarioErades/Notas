@@ -107,7 +107,7 @@ data class Preferencias(
     val utensilios: Map<Utensilio, ConfigUtensilio> = mapOf(
         Utensilio.PLUMA to ConfigUtensilio(PALETA_INICIAL[0], 5f),
         Utensilio.BOLIGRAFO to ConfigUtensilio(PALETA_INICIAL[1], 3.5f),
-        Utensilio.LAPIZ to ConfigUtensilio(0xFF4A4A4A.toInt(), 3f),
+        Utensilio.LAPIZ to ConfigUtensilio(COLOR_LAPIZ, 3f),
         Utensilio.RESALTADOR to ConfigUtensilio(0xFFFFF200.toInt(), 6f),
         Utensilio.FIGURA to ConfigUtensilio(PALETA_INICIAL[0], 4f),
     ),

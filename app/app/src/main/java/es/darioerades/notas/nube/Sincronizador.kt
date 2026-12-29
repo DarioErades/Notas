@@ -251,6 +251,11 @@ class Sincronizador(private val app: Aplicacion, private val repositorio: Reposi
         while (paginas.size < objetivo) paginas = paginas + if (documento.esPizarra) Pagina() else Pagina(ancho = documento.ancho, alto = documento.alto)
         val indice = (objetivo - 1).coerceIn(0, paginas.lastIndex)
         val doc = documento.copy(paginas = paginas)
+        // Página en blanco (MCP crear_paginas_pizarra): basta con que exista
+        if (adicion.tipo == "pagina") {
+            if (paginas.size > documento.paginas.size) repositorio.guardarDocumento(adicion.notaId, doc)
+            return
+        }
         val contenido = construirContenidoAdicion(doc, indice, adicion, app.renderizador) ?: return
         val pagina = paginas[indice]
         val nueva = when (contenido) {
@@ -403,7 +408,8 @@ class Sincronizador(private val app: Aplicacion, private val repositorio: Reposi
             }
         }
         val documento = app.leerDocumento(id, repositorio)
-        val paginas = documento.paginas.let { if (it.size > 1 && it.last().vacia) it.dropLast(1) else it }
+        // La hoja libre del final solo se añade sola en los blocs: en una pizarra, una página vacía es a propósito
+        val paginas = documento.paginas.let { if (!documento.esPizarra && it.size > 1 && it.last().vacia) it.dropLast(1) else it }
         val huellas = paginas.map { 31 * (31 * it.huella() + documento.ancho.hashCode()) + documento.alto.hashCode() + documento.fondo.ordinal }
         val anteriores = huellasSubidas[id].orEmpty()
         paginas.indices.forEach { i ->

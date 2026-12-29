@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.Path
@@ -16,6 +17,7 @@ import androidx.core.content.res.ResourcesCompat
 import es.darioerades.notas.R
 import es.darioerades.notas.datos.ALTO_PAGINA
 import es.darioerades.notas.datos.ANCHO_PAGINA
+import es.darioerades.notas.datos.COLOR_LAPIZ
 import es.darioerades.notas.datos.Documento
 import es.darioerades.notas.datos.Fondo
 import es.darioerades.notas.datos.FondoPdf
@@ -28,28 +30,63 @@ import java.io.ByteArrayOutputStream
 import java.io.OutputStream
 import java.util.Collections
 import java.util.WeakHashMap
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.sqrt
 
 class Renderizador(private val contexto: Context, val adjuntos: Adjuntos) {
 
-    private fun dibujarPdf(canvas: Canvas, pdf: FondoPdf, area: RectF, escalaVista: Float, sincrono: Boolean) {
-        val p = pinceles.get()!!.relleno
-        p.style = Paint.Style.FILL
-        p.color = Color.WHITE
-        canvas.drawRect(area, p)
-        val bitmap = adjuntos.paginaPdf(pdf, Adjuntos.resolucion(area.width() * escalaVista), sincrono) ?: return
-        canvas.drawBitmap(bitmap, null, area, pinceles.get()!!.imagen)
+    // Si cada PDF o imagen se ha hecho para papel claro (y por tanto se oscurece con el papel oscuro)
+    private val paraPapelClaro = ConcurrentHashMap<String, Boolean>()
+
+    // Invierte la luminosidad conservando el tono (c + 1 - 2·luma): el blanco pasa al color del papel
+    // oscuro, el negro al de la tinta clara y los colores siguen siendo reconocibles
+    private val filtroOscuro by lazy {
+        val papel = colorPapel(true)
+        val fila = { canal: Int, base: Int ->
+            val s = (0xEC - base) / 255f
+            val luma = floatArrayOf(0.213f, 0.715f, 0.072f)
+            FloatArray(5) { i -> if (i < 3) s * ((if (i == canal) 1f else 0f) - 2 * luma[i]) else if (i == 4) base + 255 * s else 0f }
+        }
+        ColorMatrixColorFilter(
+            fila(0, Color.red(papel)) + fila(1, Color.green(papel)) + fila(2, Color.blue(papel)) + floatArrayOf(0f, 0f, 0f, 1f, 0f),
+        )
     }
 
-    fun dibujarImagen(canvas: Canvas, imagen: Imagen, escalaVista: Float, sincrono: Boolean) {
+    private fun muestras(bitmap: Bitmap): List<Int> {
+        val n = 64
+        return (0 until n * n).map { i ->
+            bitmap.getPixel((i % n * 2 + 1) * bitmap.width / (n * 2), (i / n * 2 + 1) * bitmap.height / (n * 2))
+        }.filter { Color.alpha(it) > 128 }
+    }
+
+    private fun pdfClaro(bitmap: Bitmap) = muestras(bitmap).map { Color.luminance(it) }.average() > 0.5
+
+    // Texto o apuntes con fondo transparente: están hechos para papel claro si llevan tinta oscura
+    private fun tintaOscura(bitmap: Bitmap) = muestras(bitmap).let { m -> m.count { Color.luminance(it) < 0.18f } > m.size * 0.02f }
+
+    private fun pincelImagen(oscurecer: Boolean) = pinceles.get()!!.imagen.apply { colorFilter = if (oscurecer) filtroOscuro else null }
+
+    private fun dibujarPdf(canvas: Canvas, pdf: FondoPdf, area: RectF, escalaVista: Float, sincrono: Boolean, oscuro: Boolean) {
+        val p = pinceles.get()!!.relleno
+        p.style = Paint.Style.FILL
+        p.color = colorPapel(oscuro)
+        canvas.drawRect(area, p)
+        val bitmap = adjuntos.paginaPdf(pdf, Adjuntos.resolucion(area.width() * escalaVista), sincrono) ?: return
+        val oscurecer = oscuro && paraPapelClaro.getOrPut("${pdf.archivo}#${pdf.indice}") { pdfClaro(bitmap) }
+        canvas.drawBitmap(bitmap, null, area, pincelImagen(oscurecer))
+    }
+
+    fun dibujarImagen(canvas: Canvas, imagen: Imagen, escalaVista: Float, sincrono: Boolean, oscuro: Boolean) {
         val bitmap = adjuntos.imagen(imagen.archivo, Adjuntos.resolucion(imagen.ancho * escalaVista), sincrono) ?: return
         val origen = imagen.recorte?.takeIf { it.size == 4 }?.let { (l, t, r, b) ->
             val f = bitmap.width.toFloat() / adjuntos.anchoOriginal(imagen.archivo)
             android.graphics.Rect((l * f).toInt(), (t * f).toInt(), (r * f).toInt(), (b * f).toInt())
         }
-        canvas.drawBitmap(bitmap, origen, RectF(imagen.x, imagen.y, imagen.x + imagen.ancho, imagen.y + imagen.alto), pinceles.get()!!.imagen)
+        // Las fotos se quedan como están; las fórmulas y los apuntes pegados son tinta sobre fondo transparente
+        val oscurecer = oscuro && imagen.matematica && paraPapelClaro.getOrPut(imagen.archivo) { tintaOscura(bitmap) }
+        canvas.drawBitmap(bitmap, origen, RectF(imagen.x, imagen.y, imagen.x + imagen.ancho, imagen.y + imagen.alto), pincelImagen(oscurecer))
     }
 
     private class Pinceles {
@@ -127,6 +164,7 @@ class Renderizador(private val contexto: Context, val adjuntos: Adjuntos) {
         val r = RectF()
         pagina.trazos.forEach { r.union(it.limites) }
         pagina.textos.forEach { r.union(limitesTexto(it)) }
+        pagina.imagenes.forEach { r.union(it.x, it.y, it.x + it.ancho, it.y + it.alto) }
         return r
     }
 
@@ -148,8 +186,8 @@ class Renderizador(private val contexto: Context, val adjuntos: Adjuntos) {
         if (!documento.esPizarra) canvas.clipRect(area)
         if (fondo) {
             if (pagina.pdf == null) dibujarFondo(canvas, documento.fondo, oscuro, area, !documento.esPizarra)
-            else dibujarPdf(canvas, pagina.pdf, area, escalaVista, sincrono)
-            pagina.imagenes.filter { it !in ocultos }.forEach { dibujarImagen(canvas, it, escalaVista, sincrono) }
+            else dibujarPdf(canvas, pagina.pdf, area, escalaVista, sincrono, oscuro)
+            pagina.imagenes.filter { it !in ocultos }.forEach { dibujarImagen(canvas, it, escalaVista, sincrono, oscuro) }
         }
         if (tinta) {
             val dibujables = pagina.trazos.filter { it !in ocultos && (visible == null || RectF.intersects(visible, it.limites)) }
@@ -162,7 +200,8 @@ class Renderizador(private val contexto: Context, val adjuntos: Adjuntos) {
 
     fun dibujarTrazo(canvas: Canvas, t: Trazo, oscuro: Boolean, cachear: Boolean = true) {
         val pin = pinceles.get()!!
-        val color = colorVisible(t.color, oscuro)
+        // El grafito se aclara menos que la tinta negra, para que el lápiz se siga distinguiendo del bolígrafo
+        val color = if (oscuro && t.herramienta == Herramienta.LAPIZ && t.color == COLOR_LAPIZ) 0xFFB4B4B8.toInt() else colorVisible(t.color, oscuro)
         if (t.herramienta == Herramienta.PLUMA) {
             val camino = if (cachear) caminos.getOrPut(t) { contornoPluma(t) } else contornoPluma(t)
             pin.relleno.style = Paint.Style.FILL

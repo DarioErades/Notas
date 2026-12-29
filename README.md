@@ -8,7 +8,7 @@ Una app hecha con [Claude](https://claude.com/claude-code) para estudiar mi carr
 
 ![Node.js](https://img.shields.io/badge/Node.js-22-339933?logo=nodedotjs&logoColor=white)
 ![Express](https://img.shields.io/badge/Express-5-000000?logo=express&logoColor=white)
-![MCP](https://img.shields.io/badge/MCP-17_herramientas-7c5cd6)
+![MCP](https://img.shields.io/badge/MCP-18_herramientas-7c5cd6)
 ![Docker](https://img.shields.io/badge/Docker-listo-2496ED?logo=docker&logoColor=white)
 ![Hecho con Claude](https://img.shields.io/badge/hecho_con-Claude-D97757?logo=claude&logoColor=white)
 
@@ -122,7 +122,7 @@ https://tu-dominio.es/notas/mcp/<NOTAS_TOKEN>
 | Para | Herramientas |
 |---|---|
 | Leer notas | `listar_notas` · `buscar_notas` · `ver_nota` · `ultima_nota` |
-| Escribir en ellas | `escribir_en_nota` · `crear_pizarra` |
+| Escribir en ellas | `escribir_en_nota` · `crear_pizarra` · `crear_paginas_pizarra` |
 | Maquetar apuntes | `guia_apuntes` · `previsualizar_apuntes` · `crear_apuntes` · `estado_apuntes` |
 | Trabajar con PDF | `subir_pdf` · `ver_pagina_pdf` · `buscar_en_pdf` · `recortar_pdf` · `listar_recortes` |
 | Google Drive | `conectar_drive` · `buscar_en_drive` |

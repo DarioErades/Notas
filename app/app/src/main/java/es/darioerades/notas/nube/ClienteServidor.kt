@@ -57,6 +57,7 @@ data class Adicion(
     val adicionId: String,
     val notaId: String,
     val pagina: Int? = null,
+    // texto, imagen, figura, trazo o pagina (solo asegura que la pizarra llega hasta esa página)
     val tipo: String,
     val contenido: String? = null,
     val color: String? = null,

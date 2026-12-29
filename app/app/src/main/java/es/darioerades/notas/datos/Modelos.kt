@@ -21,6 +21,9 @@ const val SEPARACION_PAGINAS = 48f
 // DISCONTINUO: trazo a mano alzada con guiones (las figuras discontinuas usan LINEA_DISCONTINUA)
 enum class Herramienta { PLUMA, BOLIGRAFO, LAPIZ, RESALTADOR, FIGURA, LINEA_DISCONTINUA, DISCONTINUO }
 
+/** Gris grafito con el que pinta siempre el lápiz */
+const val COLOR_LAPIZ = 0xFF4A4A4A.toInt()
+
 @Serializable
 enum class Fondo { BLANCO, RAYAS, CUADRICULA, PUNTOS }
 

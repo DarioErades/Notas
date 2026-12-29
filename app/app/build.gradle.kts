@@ -22,8 +22,8 @@ android {
         applicationId = "es.darioerades.notas"
         minSdk = 26
         targetSdk = 35
-        versionCode = 64
-        versionName = "64"
+        versionCode = 65
+        versionName = "65"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
         buildConfigField("String", "SERVIDOR", "\"${secretos.getProperty("servidor", "")}\"")
         buildConfigField("String", "TOKEN", "\"${secretos.getProperty("token", "")}\"")

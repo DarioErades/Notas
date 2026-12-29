@@ -107,6 +107,7 @@ import androidx.compose.material.icons.outlined.GridOn
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.Create
+import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material.icons.outlined.Functions
@@ -552,12 +553,15 @@ fun PantallaEditor(app: Aplicacion, notaId: String, alSalir: () -> Unit) {
 
     // Aplica en el documento en memoria del editor (no en disco) lo que Claude añadió por MCP a
     // esta nota, para que aparezca al instante sin que el próximo autoguardado se lo lleve por
-    // delante. Devuelve false solo cuando hace falta una página nueva: eso se deja para cuando se
+    // delante. Devuelve false solo cuando hace falta una página nueva en un bloc: eso se deja para cuando se
     // cierre la nota y lo aplique la sincronización normal.
     fun aplicarAdicionEnVivo(adicion: Adicion): Boolean {
-        val doc = documentoActual ?: return false
-        val objetivo = (adicion.pagina ?: doc.paginas.size).coerceAtLeast(1)
+        val abierto = documentoActual ?: return false
+        val objetivo = (adicion.pagina ?: abierto.paginas.size).coerceAtLeast(1)
+        if (abierto.esPizarra) lienzo.asegurarPaginasPizarra(objetivo)
+        val doc = lienzo.documento
         if (objetivo > doc.paginas.size) return false
+        if (adicion.tipo == "pagina") return true
         val indice = (objetivo - 1).coerceIn(0, doc.paginas.lastIndex)
         when (val contenido = construirContenidoAdicion(doc, indice, adicion, app.renderizador)) {
             is ContenidoAdicion.DeTexto -> lienzo.insertarTexto(indice, contenido.texto)
@@ -658,7 +662,8 @@ fun PantallaEditor(app: Aplicacion, notaId: String, alSalir: () -> Unit) {
             lienzo.colorearSeleccion(color)
             return
         }
-        val destino = if (actual == Utensilio.LAZO || actual == Utensilio.BORRADOR) Utensilio.PLUMA else actual
+        // El lápiz siempre pinta en grafito: elegir un color con él puesto pasa al bolígrafo
+        val destino = if (actual == Utensilio.LAZO || actual == Utensilio.BORRADOR || actual == Utensilio.LAPIZ) Utensilio.PLUMA else actual
         app.ajustes.cambiar {
             it.copy(utensilio = destino, utensilios = it.utensilios + (destino to it.config(destino).copy(color = color)))
         }
@@ -680,10 +685,10 @@ fun PantallaEditor(app: Aplicacion, notaId: String, alSalir: () -> Unit) {
                 VerticalDivider(Modifier.height(32.dp).padding(horizontal = 6.dp))
 
                 Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                    BotonUtensilio(Utensilio.PLUMA, Icons.Outlined.Create, "Lápiz", preferencias.utensilio, app) {
+                    BotonUtensilio(Utensilio.PLUMA, Icons.Outlined.Create, "Bolígrafo", preferencias.utensilio, app) {
                         val cfg = preferencias.config(Utensilio.PLUMA)
                         ColoresEnMenu(Utensilio.PLUMA, cfg.color, preferencias.paleta, app)
-                        Text("Lápiz", style = MaterialTheme.typography.labelLarge)
+                        Text("Bolígrafo", style = MaterialTheme.typography.labelLarge)
                         SliderConNumero("Grosor", cfg.grosor, 1f..20f) { v -> cambiarConfigDe(Utensilio.PLUMA, app) { it.copy(grosor = v) } }
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Text("Detecta presión", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
@@ -693,6 +698,17 @@ fun PantallaEditor(app: Aplicacion, notaId: String, alSalir: () -> Unit) {
                             Text("Trazo discontinuo", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
                             Switch(preferencias.trazoDiscontinuo, { v -> app.ajustes.cambiar { it.copy(trazoDiscontinuo = v) } })
                         }
+                    }
+                    BotonUtensilio(Utensilio.LAPIZ, Icons.Outlined.Draw, "Lápiz", preferencias.utensilio, app) {
+                        Text("Lápiz", style = MaterialTheme.typography.labelLarge)
+                        SliderConNumero("Grosor", preferencias.config(Utensilio.LAPIZ).grosor, 1f..20f) { v ->
+                            cambiarConfigDe(Utensilio.LAPIZ, app) { it.copy(grosor = v) }
+                        }
+                        Text(
+                            "Con el lápiz elegido, borrar con el botón del lápiz óptico solo quita lo pintado a lápiz",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                     BotonUtensilio(Utensilio.RESALTADOR, Icons.Outlined.Brush, "Resaltador", preferencias.utensilio, app) {
                         ColoresEnMenu(Utensilio.RESALTADOR, preferencias.config(Utensilio.RESALTADOR).color, preferencias.paleta, app)
@@ -807,7 +823,7 @@ fun PantallaEditor(app: Aplicacion, notaId: String, alSalir: () -> Unit) {
                             Box {
                                 Muestra(
                                     color = color,
-                                    seleccionada = utensilio != Utensilio.LAZO && utensilio != Utensilio.BORRADOR && color == config.color,
+                                    seleccionada = utensilio != Utensilio.LAZO && utensilio != Utensilio.BORRADOR && utensilio != Utensilio.LAPIZ && color == config.color,
                                     tamano = 30.dp,
                                     alPulsar = { elegirColor(color) },
                                     alMantener = { verMenuColor = true },

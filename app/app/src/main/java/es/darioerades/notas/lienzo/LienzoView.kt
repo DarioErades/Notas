@@ -15,6 +15,7 @@ import android.view.MotionEvent
 import android.view.View
 import es.darioerades.notas.datos.ANCHO_PAGINA
 import es.darioerades.notas.datos.AccionDedo
+import es.darioerades.notas.datos.COLOR_LAPIZ
 import es.darioerades.notas.datos.Contenido
 import es.darioerades.notas.datos.Imagen
 import es.darioerades.notas.datos.ModoEjes
@@ -122,6 +123,8 @@ class LienzoView(contexto: Context, private val render: Renderizador) : View(con
     private val lazo = ArrayList<PointF>()
     private var documentoAntesGesto: Documento? = null
     private var posBorrador: PointF? = null
+    // Con el lápiz elegido, el botón del lápiz óptico solo borra lo pintado a lápiz
+    private var borrarSoloLapiz = false
     // Al bajar el primer dedo se espera un poco por si llega un segundo (deslizar con dos dedos no debe borrar nada)
     private var borrarPendiente: Runnable? = null
 
@@ -352,6 +355,13 @@ class LienzoView(contexto: Context, private val render: Renderizador) : View(con
         confirmar(documento.copy(paginas = documento.paginas.toMutableList().also { it.add(posicion, Pagina()) }))
         paginaActiva = -1
         cambiarHojaPizarra(posicion)
+    }
+
+    /** Añade hojas en blanco al final de la pizarra hasta que haya "total", sin moverse de la actual */
+    fun asegurarPaginasPizarra(total: Int) {
+        val faltan = total - documento.paginas.size
+        if (!documento.esPizarra || faltan <= 0) return
+        confirmar(documento.copy(paginas = documento.paginas + List(faltan) { Pagina() }))
     }
 
     /** Inserta páginas junto a la visible, con su mismo tamaño si son en blanco */
@@ -847,7 +857,13 @@ class LienzoView(contexto: Context, private val render: Renderizador) : View(con
                 GestoDedos.MOVER
             }
             dedos.size == 1 -> {
-                if (gesto == GestoDedos.IGNORADO || e.eventTime - ultimoLapiz < 500 || esPalma(e, i) || accionDedo == AccionDedo.NADA) GestoDedos.IGNORADO
+                if (gesto == GestoDedos.IGNORADO || e.eventTime - ultimoLapiz < 500 || esPalma(e, i)) GestoDedos.IGNORADO
+                else if (fueraDelPapel(e.getX(i), e.getY(i))) {
+                    // Fuera del papel no hay nada que borrar ni seleccionar: un dedo desplaza la vista
+                    soltarSeleccion()
+                    tomarReferencias()
+                    GestoDedos.VISTA
+                } else if (accionDedo == AccionDedo.NADA) GestoDedos.IGNORADO
                 else if (accionDedo == AccionDedo.SELECCIONAR) {
                     // Un dedo selecciona como el lazo: un toque elige lo tocado, arrastrar rodea
                     paginaActiva = paginaEn(mundoY(e.getY(i)))
@@ -880,6 +896,16 @@ class LienzoView(contexto: Context, private val render: Renderizador) : View(con
         return RectF(sel.limites).apply { inset(-16 / escala, -16 / escala) }.contains(lx, ly)
     }
 
+    /** En los márgenes de la mesa o en el hueco entre páginas; la pizarra es toda papel */
+    private fun fueraDelPapel(sx: Float, sy: Float): Boolean {
+        if (documento.esPizarra) return false
+        val indice = paginaEn(mundoY(sy))
+        val pagina = documento.paginas[indice]
+        val lx = mundoX(sx) - documento.izquierda(indice)
+        val ly = mundoY(sy) - documento.arriba(indice)
+        return lx < 0f || ly < 0f || lx > documento.anchoDe(pagina) || ly > documento.altoDe(pagina)
+    }
+
     private fun cancelarBorradoPendiente() {
         borrarPendiente?.let(::removeCallbacks)
         borrarPendiente = null
@@ -887,6 +913,7 @@ class LienzoView(contexto: Context, private val render: Renderizador) : View(con
 
     private fun empezarBorradoDedo(punto: PointF) {
         borrarPendiente = null
+        borrarSoloLapiz = false
         soltarSeleccion()
         documentoAntesGesto = documento
         borrarEn(punto.x, punto.y)
@@ -1066,9 +1093,10 @@ class LienzoView(contexto: Context, private val render: Renderizador) : View(con
         val asa = if (sel != null) asaEn(sx, sy) else null
         accion = when {
             // El botón del lápiz borra (como la goma), igual que la punta de borrador o el
-            // utensilio Borrador seleccionado
+            // utensilio Borrador seleccionado. Hay lápices que al pulsar el botón se anuncian como borrador
             boton || e.getToolType(i) == MotionEvent.TOOL_TYPE_ERASER || utensilio == Utensilio.BORRADOR -> {
                 soltarSeleccion()
+                borrarSoloLapiz = utensilio == Utensilio.LAPIZ
                 documentoAntesGesto = documento
                 borrarEn(sx, sy)
                 AccionLapiz.BORRAR
@@ -1183,10 +1211,11 @@ class LienzoView(contexto: Context, private val render: Renderizador) : View(con
         puntos.anadir(x, y, presion.coerceIn(0f, 1f), (tiempo - inicioTrazo).toFloat())
     }
 
-    // El lápiz es un solo utensilio; "detecta presión" decide con qué se dibuja cada trazo
+    // El bolígrafo es un solo utensilio; "detecta presión" decide con qué se dibuja cada trazo
     // (PLUMA = contorno sensible a la presión, BOLIGRAFO = trazo de grosor fijo)
     private fun herramientaActual() = when (utensilio) {
         Utensilio.RESALTADOR -> Herramienta.RESALTADOR
+        Utensilio.LAPIZ -> Herramienta.LAPIZ
         else -> when {
             trazoDiscontinuo -> Herramienta.DISCONTINUO
             detectaPresion -> Herramienta.PLUMA
@@ -1194,7 +1223,7 @@ class LienzoView(contexto: Context, private val render: Renderizador) : View(con
         }
     }
 
-    private fun trazoEnCurso() = Trazo(herramientaActual(), color, grosor, puntos.copia())
+    private fun trazoEnCurso() = Trazo(herramientaActual(), if (utensilio == Utensilio.LAPIZ) COLOR_LAPIZ else color, grosor, puntos.copia())
 
     private fun figuraEnCurso(): Trazo? {
         if (lazo.size < 2 || hypot(lazo[1].x - lazo[0].x, lazo[1].y - lazo[0].y) * escala < 8 * densidad) return null
@@ -1287,7 +1316,7 @@ class LienzoView(contexto: Context, private val render: Renderizador) : View(con
         var cambiado = false
         val trazos = ArrayList<Trazo>(pagina.trazos.size)
         for (t in pagina.trazos) {
-            if (!RectF.intersects(t.limites, zona)) {
+            if ((borrarSoloLapiz && t.herramienta != Herramienta.LAPIZ) || !RectF.intersects(t.limites, zona)) {
                 trazos.add(t)
                 continue
             }
@@ -1301,9 +1330,9 @@ class LienzoView(contexto: Context, private val render: Renderizador) : View(con
             } else if (Geometria.toca(t, lx, ly, alcance)) cambiado = true
             else trazos.add(t)
         }
-        val textos = pagina.textos.filterNot { RectF.intersects(render.limitesTexto(it), zona) }
+        val textos = pagina.textos.filterNot { !borrarSoloLapiz && RectF.intersects(render.limitesTexto(it), zona) }
         if (textos.size != pagina.textos.size) cambiado = true
-        val imagenes = pagina.imagenes.filterNot { it.matematica && RectF.intersects(RectF(it.x, it.y, it.x + it.ancho, it.y + it.alto), zona) }
+        val imagenes = pagina.imagenes.filterNot { !borrarSoloLapiz && it.matematica && RectF.intersects(RectF(it.x, it.y, it.x + it.ancho, it.y + it.alto), zona) }
         if (imagenes.size != pagina.imagenes.size) cambiado = true
         if (cambiado) {
             documento = conPagina(documento, indice, pagina.copy(trazos = trazos, textos = textos, imagenes = imagenes))
@@ -1417,7 +1446,7 @@ class LienzoView(contexto: Context, private val render: Renderizador) : View(con
             canvas.translate(o.left + movDx, o.top + movDy)
             canvas.scale(movFactor, movFactor)
             canvas.translate(-o.left, -o.top)
-            sel.contenido.imagenes.forEach { render.dibujarImagen(canvas, it, escala * movFactor, sincrono = false) }
+            sel.contenido.imagenes.forEach { render.dibujarImagen(canvas, it, escala * movFactor, sincrono = false, oscuro = papelOscuro) }
             val trazos = figuraEditada?.let { listOf(it) } ?: sel.trazos
             trazos.filter { it.herramienta == Herramienta.RESALTADOR }.forEach { render.dibujarTrazo(canvas, it, papelOscuro) }
             trazos.filter { it.herramienta != Herramienta.RESALTADOR }.forEach { render.dibujarTrazo(canvas, it, papelOscuro, cachear = it !== figuraEditada) }

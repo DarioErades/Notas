@@ -124,7 +124,7 @@ function crearServidor() {
       inputSchema: {
         id: z.string().describe("id de la nota"),
         usuario: z.string().describe(`Usuario de la tablet${NOMBRES}. Obligatorio, para saber en qué biblioteca escribir`),
-        pagina: z.number().int().positive().optional().describe("Página donde añadir el contenido (1 = primera). Por defecto, la última"),
+        pagina: z.number().int().positive().optional().describe("Página donde añadir el contenido (1 = primera). Por defecto, la última. En una pizarra, las nuevas se crean con crear_paginas_pizarra"),
         x: z.number().optional().describe("Posición X donde empieza el contenido. Por defecto, el margen izquierdo"),
         y: z.number().optional().describe("Posición Y donde empieza el contenido. Por defecto, debajo de lo último que haya en la página"),
         color: z.string().optional().describe("Color en #rrggbb del texto, la figura o el trazo. Por defecto negro; usa un rojo como #d32f2f para señalar errores"),
@@ -226,6 +226,7 @@ function crearServidor() {
   };
 
   const camposPizarra = {
+    pagina: z.number().int().positive().optional().describe("Solo en pizarras: página donde pegar los apuntes (1 = primera). Por defecto, la última. Las nuevas se crean con crear_paginas_pizarra"),
     x: z.number().optional().describe("Solo en pizarras: posición X donde pegar los apuntes. Por defecto, el margen izquierdo"),
     y: z.number().optional().describe("Solo en pizarras: posición Y donde pegarlos. Por defecto, debajo de lo último que haya"),
     ancho: z.number().positive().optional().describe("Solo en pizarras: ancho en unidades (una hoja A4 son 1240). Por defecto, el ancho útil de la página elegida en tamano"),
@@ -306,7 +307,7 @@ function crearServidor() {
       if (destino?.tipo === "pizarra") {
         const { png, ancho, alto, avisos } = await maquetar(entrada, o => apuntes.apuntesAPng(o, entrada.ancho));
         await almacen.anadirContenido(usuario, destino.id, {
-          pagina: null, x: entrada.x ?? null, y: entrada.y ?? null,
+          pagina: entrada.pagina ?? null, x: entrada.x ?? null, y: entrada.y ?? null,
           tipo: "imagen", datos: png.toString("base64"), mimeType: "image/png", ancho, alto, borrable: true,
         });
         return {
@@ -358,6 +359,32 @@ function crearServidor() {
             "Ya puedes añadirle contenido con escribir_en_nota o crear_apuntes (notaId); aparecerá cuando la tablet sincronice."
         )],
       };
+    }
+  );
+
+  servidor.registerTool(
+    "crear_paginas_pizarra",
+    {
+      description:
+        "Añade páginas en blanco al final de una pizarra (cada una es un lienzo infinito independiente) y devuelve sus números, " +
+        "que ya se pueden usar en 'pagina' de escribir_en_nota y crear_apuntes. Sirve también para una pizarra recién creada con " +
+        "crear_pizarra, que empieza con una página. Aparecen cuando la tablet sincroniza. Necesita la app v65 o posterior.",
+      inputSchema: {
+        usuario: z.string().describe(`Usuario de la tablet${NOMBRES}`),
+        notaId: z.string().describe("id de la pizarra"),
+        cantidad: z.number().int().min(1).max(30).optional().describe("Cuántas páginas añadir. Por defecto 1"),
+      },
+    },
+    async ({ usuario, notaId, cantidad }) => {
+      const meta = await almacen.leer(usuario, notaId);
+      if (!meta) return fallo(new Error("No existe esa nota para ese usuario"));
+      if (meta.tipo !== "pizarra") return fallo(new Error("Esa nota no es una pizarra: para añadirle páginas usa crear_apuntes con notaId"));
+      const numeros = await almacen.crearPaginas(usuario, notaId, cantidad ?? 1);
+      const version = Number((await almacen.ultimaConsultaApuntes(usuario))?.version);
+      const aviso = version && version < 65
+        ? `\n\nOJO: la tablet tiene la versión ${version} de la app, que no sabe crear páginas vacías. Hay que actualizarla (Ajustes → Buscar actualización) antes de que sincronice.`
+        : "";
+      return { content: [mensaje(`Páginas nuevas en "${almacen.rutaTexto(meta)}": ${numeros.join(", ")}. Aparecerán cuando la tablet sincronice.${aviso}`)] };
     }
   );
 

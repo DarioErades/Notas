@@ -45,8 +45,9 @@ data class SeleccionLienzo(val pagina: Int, val contenido: Contenido, val limite
 /** Zoom y desplazamiento de la vista, para recordarlos entre notas */
 data class Vista(val escala: Float, val despX: Float, val despY: Float, val pagina: Int = 0)
 
-/** Área de una página que se queda a la vista arriba aunque se desplace la nota, al zoom con el que se fijó */
-data class AreaFijada(val pagina: Int, val area: RectF, val escala: Float)
+/** Área de una página que se queda a la vista arriba aunque se desplace la nota, al zoom y a la
+ * distancia del borde izquierdo (x, en píxeles) con los que se fijó */
+data class AreaFijada(val pagina: Int, val area: RectF, val escala: Float, val x: Float)
 
 class LienzoView(contexto: Context, private val render: Renderizador) : View(contexto) {
 
@@ -54,7 +55,8 @@ class LienzoView(contexto: Context, private val render: Renderizador) : View(con
         fun alCambiarDocumento(documento: Documento)
         fun alCambiarHistorial(puedeDeshacer: Boolean, puedeRehacer: Boolean)
         fun alCambiarSeleccion(rectPantalla: RectF?)
-        fun alCambiarFijada(rectPantalla: RectF?)
+        /** Dónde poner el botón de soltar el área fijada, o null si no toca enseñarlo */
+        fun alPedirSoltarFijada(rectPantalla: RectF?)
         fun alCambiarPagina(actual: Int, total: Int)
         fun alCambiarZoom(porcentaje: Int, bloqueado: Boolean)
     }
@@ -137,6 +139,9 @@ class LienzoView(contexto: Context, private val render: Renderizador) : View(con
     private var areaElegida: Pair<Int, RectF>? = null
     var fijada: AreaFijada? = null
         private set
+    // El botón de soltarla solo sale al tocarla con el lápiz, y se esconde solo
+    private var soltarVisible = false
+    private val esconderSoltar = Runnable { mostrarSoltar(false) }
     // El área fijada se pinta una vez y se reutiliza mientras no cambie lo que muestra
     private var bitmapFijada: Bitmap? = null
     private var paginaPintada: Pagina? = null
@@ -184,6 +189,7 @@ class LienzoView(contexto: Context, private val render: Renderizador) : View(con
         rehacer.clear()
         seleccion = null
         areaElegida = null
+        mostrarSoltar(false)
         fijada = fijadaAntes?.takeIf { it.pagina in documento.paginas.indices }
         paginaPintada = null
         paginaPendiente = null
@@ -702,7 +708,7 @@ class LienzoView(contexto: Context, private val render: Renderizador) : View(con
             ?: seleccion?.let { it.pagina to RectF(it.limites).apply { inset(-16f, -16f) } }
             ?: return
         soltarSeleccion()
-        fijada = AreaFijada(pagina, area, escala)
+        fijada = AreaFijada(pagina, area, escala, (area.left + documento.izquierda(pagina)) * escala + despX)
         paginaPintada = null
         recolocarTrasFijar()
     }
@@ -717,7 +723,7 @@ class LienzoView(contexto: Context, private val render: Renderizador) : View(con
         fijada = null
         paginaPintada = null
         bitmapFijada = null
-        notificarFijada()
+        mostrarSoltar(false)
     }
 
     private fun recolocarTrasFijar() {
@@ -726,7 +732,14 @@ class LienzoView(contexto: Context, private val render: Renderizador) : View(con
         notificarFijada()
     }
 
-    private fun notificarFijada() = oyente?.alCambiarFijada(rectFijada())
+    private fun mostrarSoltar(visible: Boolean) {
+        removeCallbacks(esconderSoltar)
+        soltarVisible = visible
+        if (visible) postDelayed(esconderSoltar, 4000)
+        notificarFijada()
+    }
+
+    private fun notificarFijada() = oyente?.alPedirSoltarFijada(if (soltarVisible) rectFijada() else null)
 
     // Las páginas se pueden mover, insertar o borrar: el área sigue a la suya, y si se borra deja de estar fija
     private fun seguirPaginaFijada(anterior: Documento) {
@@ -740,16 +753,16 @@ class LienzoView(contexto: Context, private val render: Renderizador) : View(con
     }
 
     private fun escalaFijada(f: AreaFijada) =
-        minOf(f.escala, (width - 16 * densidad) / f.area.width(), height * 0.4f / f.area.height())
+        minOf(f.escala, width / f.area.width(), height * 0.4f / f.area.height())
 
     /** Dónde se pinta el área fijada en la pantalla */
     private fun rectFijada(): RectF? {
         val f = fijada ?: return null
         if (width == 0 || height == 0) return null
         val e = escalaFijada(f)
-        val izquierda = (width - f.area.width() * e) / 2
-        val arriba = 8 * densidad
-        return RectF(izquierda, arriba, izquierda + f.area.width() * e, arriba + f.area.height() * e)
+        val ancho = f.area.width() * e
+        val izquierda = f.x.coerceIn(0f, max(0f, width - ancho))
+        return RectF(izquierda, 0f, izquierda + ancho, f.area.height() * e)
     }
 
     private fun enFijada(sx: Float, sy: Float) = rectFijada()?.contains(sx, sy) == true
@@ -779,14 +792,7 @@ class LienzoView(contexto: Context, private val render: Renderizador) : View(con
             fondoPintado = documento.fondo
             oscuroPintado = papelOscuro
         }
-        pintura.style = Paint.Style.FILL
-        pintura.color = 0x26000000
-        canvas.drawRect(r.left - 2 * densidad, r.top, r.right + 2 * densidad, r.bottom + 4 * densidad, pintura)
         canvas.drawBitmap(bitmap, r.left, r.top, null)
-        pintura.style = Paint.Style.STROKE
-        pintura.strokeWidth = 1.5f * densidad
-        pintura.color = colorAcento
-        canvas.drawRect(r, pintura)
     }
 
     // endregion
@@ -946,7 +952,13 @@ class LienzoView(contexto: Context, private val render: Renderizador) : View(con
             ultimoLapiz = e.eventTime
             requestUnbufferedDispatch(e)
             // Sobre el área fijada no se escribe: es una copia, y el trazo iría a lo que tapa
-            if (enFijada(e.getX(i), e.getY(i))) accion = AccionLapiz.NINGUNA else empezarLapiz(e, i)
+            if (enFijada(e.getX(i), e.getY(i))) {
+                accion = AccionLapiz.NINGUNA
+                mostrarSoltar(!soltarVisible)
+            } else {
+                if (soltarVisible) mostrarSoltar(false)
+                empezarLapiz(e, i)
+            }
             return
         }
         dedos[id] = PointF(e.getX(i), e.getY(i))

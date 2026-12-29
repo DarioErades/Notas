@@ -705,7 +705,7 @@ fun PantallaEditor(app: Aplicacion, notaId: String, alSalir: () -> Unit) {
                             cambiarConfigDe(Utensilio.LAPIZ, app) { it.copy(grosor = v) }
                         }
                         Text(
-                            "Con el lápiz elegido, borrar con el botón del lápiz óptico solo quita lo pintado a lápiz",
+                            "Con el lápiz elegido, borrar con el dedo solo quita lo pintado a lápiz",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

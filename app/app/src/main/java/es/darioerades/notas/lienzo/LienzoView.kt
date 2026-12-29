@@ -123,7 +123,7 @@ class LienzoView(contexto: Context, private val render: Renderizador) : View(con
     private val lazo = ArrayList<PointF>()
     private var documentoAntesGesto: Documento? = null
     private var posBorrador: PointF? = null
-    // Con el lápiz elegido, el botón del lápiz óptico solo borra lo pintado a lápiz
+    // Con el lápiz elegido, tanto el dedo como el botón del lápiz óptico solo borran lo pintado a lápiz
     private var borrarSoloLapiz = false
     // Al bajar el primer dedo se espera un poco por si llega un segundo (deslizar con dos dedos no debe borrar nada)
     private var borrarPendiente: Runnable? = null
@@ -913,7 +913,7 @@ class LienzoView(contexto: Context, private val render: Renderizador) : View(con
 
     private fun empezarBorradoDedo(punto: PointF) {
         borrarPendiente = null
-        borrarSoloLapiz = false
+        borrarSoloLapiz = utensilio == Utensilio.LAPIZ
         soltarSeleccion()
         documentoAntesGesto = documento
         borrarEn(punto.x, punto.y)

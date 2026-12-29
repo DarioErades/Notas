@@ -959,7 +959,7 @@ fun PantallaEditor(app: Aplicacion, notaId: String, alSalir: () -> Unit) {
 
             rectSoltar?.let { r ->
                 val lado = 36.dp
-                val x = with(LocalDensity.current) { (r.right + 4.dp.toPx()).coerceAtMost(maxWidth.toPx() - (lado + 4.dp).toPx()) }
+                val x = with(LocalDensity.current) { (r.left - (lado + 4.dp).toPx()).coerceAtLeast(4.dp.toPx()) }
                 Surface(
                     onClick = lienzo::quitarFijada,
                     shape = CircleShape,

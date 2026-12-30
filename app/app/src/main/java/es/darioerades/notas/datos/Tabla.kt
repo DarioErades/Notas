@@ -8,6 +8,10 @@ import kotlinx.serialization.Serializable
 enum class TipoTabla { LIBRE, VERDAD, PROCESOS }
 
 const val ESPERA = "–"
+const val ENTRADA_SALIDA = "E/S"
+
+/** Un color por proceso, en orden; los mismos que src/tablas.js */
+val COLORES_PROCESOS = listOf(0x3B6FE0, 0xE0663B, 0x2E9E6B, 0xD6457F, 0x7C5CD6, 0x1594A8, 0xC98A12, 0x6B7280).map { it or 0xFF000000.toInt() }
 const val MAX_VARIABLES = 4
 
 /** celdas incluye la fila de cabecera; fijas = columnas de datos a la izquierda, que no se rellenan tocando */
@@ -23,6 +27,8 @@ data class Tabla(
     val grosor: Float = 2f,
     val fijas: Int = 0,
     val cabecera: Boolean = tipo != TipoTabla.LIBRE,
+    // El de cada proceso, si no son los de siempre
+    val colores: List<Int> = emptyList(),
 ) {
     val filas get() = celdas.size
     val columnas get() = anchos.size
@@ -46,8 +52,10 @@ data class Tabla(
     fun ciclo(fila: Int) = when (tipo) {
         TipoTabla.LIBRE -> listOf("")
         TipoTabla.VERDAD -> listOf("", "V", "F")
-        TipoTabla.PROCESOS -> listOf("", valor(fila, 0).ifBlank { "X" }, ESPERA)
+        TipoTabla.PROCESOS -> listOf("", valor(fila, 0).ifBlank { "X" }, ESPERA, ENTRADA_SALIDA)
     }
+
+    fun colorProceso(fila: Int) = colores.getOrNull(fila - 1) ?: COLORES_PROCESOS[(fila - 1).coerceAtLeast(0) % COLORES_PROCESOS.size]
 
     fun siguiente(fila: Int, columna: Int) = ciclo(fila).let { it[(it.indexOf(valor(fila, columna)) + 1) % it.size] }
 
@@ -76,7 +84,7 @@ data class Tabla(
         val nombre = when (tipo) {
             TipoTabla.LIBRE -> "[Tabla]"
             TipoTabla.VERDAD -> "[Tabla de la verdad]"
-            TipoTabla.PROCESOS -> "[Planificación de procesos: letra = ejecuta, $ESPERA = espera]"
+            TipoTabla.PROCESOS -> "[Planificación de procesos: letra = ejecuta, $ESPERA = espera, $ENTRADA_SALIDA = entrada/salida]"
         }
         return nombre + celdas.joinToString("") { fila -> "\n| " + fila.joinToString(" | ") { it.ifBlank { " " } } + " |" }
     }
@@ -110,23 +118,28 @@ data class Tabla(
 
         fun procesos(procesos: List<Proceso>, instantes: Int): Tabla {
             val prioridad = procesos.any { it.prioridad.isNotBlank() }
-            val datos = listOfNotNull("Proc.", "Lleg.", "Ráf.", "Prior.".takeIf { prioridad })
-            val filas = procesos.map { p -> listOfNotNull(p.nombre, p.llegada, p.rafaga, p.prioridad.takeIf { prioridad }) + List(instantes) { "" } }
+            val datos = listOfNotNull("Proc.", "Lleg.", if (procesos.any { it.fases.size > 1 }) "CPU-E/S" else "Ráf.", "Prior.".takeIf { prioridad })
+            val filas = procesos.map { p -> listOfNotNull(p.nombre, p.llegada, p.fases.joinToString("-"), p.prioridad.takeIf { prioridad }) + List(instantes) { "" } }
             return Tabla(
                 TipoTabla.PROCESOS, 0f, 0f, listOf(datos + List(instantes) { "${it + 1}" }) + filas,
-                datos.map { 72f } + List(instantes) { ALTO }, ALTO, fijas = datos.size,
+                datos.map { if (it == "CPU-E/S") 110f else 72f } + List(instantes) { ALTO }, ALTO, fijas = datos.size,
             )
         }
 
         fun nombreProceso(usados: List<String>) =
             generateSequence(0) { it + 1 }.map { if (it < 26) "${'A' + it}" else "P$it" }.first { it !in usados }
 
-        /** Unidades de tiempo hasta que acaban todos: es el mismo con cualquier algoritmo que no deje la CPU parada */
+        /** Unidades de tiempo hasta que acaban todos: es el mismo con cualquier algoritmo que no deje la CPU parada.
+         * Con E/S depende del algoritmo, así que se deja sitio de sobra */
         fun duracion(procesos: List<Proceso>): Int = procesos
-            .map { (it.llegada.toIntOrNull() ?: 0) to (it.rafaga.toIntOrNull() ?: 0) }
+            .map { (it.llegada.toIntOrNull() ?: 0) to it.fases.sum() }
             .sortedBy { it.first }
-            .fold(0) { t, (llegada, rafaga) -> maxOf(t, llegada) + rafaga }
+            .fold(0) { t, (llegada, total) -> maxOf(t, llegada) + total }
+            .coerceAtMost(100)
     }
 }
 
-data class Proceso(val nombre: String, val llegada: String = "", val rafaga: String = "", val prioridad: String = "")
+data class Proceso(val nombre: String, val llegada: String = "", val rafaga: String = "", val prioridad: String = "") {
+    /** "3,2,4" = 3 de CPU, 2 de E/S y 4 de CPU */
+    val fases get() = rafaga.split(',', '.', '-').mapNotNull { it.toIntOrNull() }
+}

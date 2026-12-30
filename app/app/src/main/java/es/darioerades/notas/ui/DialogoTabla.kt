@@ -117,7 +117,7 @@ fun DialogoTabla(color: Int, grosor: Float, alInsertar: (Tabla) -> Unit, alCerra
                         OutlinedTextField(instantes, { v -> instantes = v.filter(Char::isDigit) }, label = { Text("Unidades de tiempo") }, placeholder = { Text("$automaticos") },
                             singleLine = true, isError = tabla == null, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
                         if (tabla == null) Aviso("Entre 1 y 100 unidades de tiempo")
-                        else Pista("Toca una casilla: ejecuta, espera, vacía. Arrastra para rellenar varias.")
+                        else Pista("Con E/S, pon la ráfaga como 3,2,4 (CPU, E/S, CPU).\nToca una casilla: ejecuta, espera, E/S, vacía. Arrastra para rellenar varias.")
                     }
                 }
             }

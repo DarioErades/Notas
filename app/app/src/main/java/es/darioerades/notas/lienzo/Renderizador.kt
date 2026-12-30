@@ -19,6 +19,7 @@ import es.darioerades.notas.datos.ALTO_PAGINA
 import es.darioerades.notas.datos.ANCHO_PAGINA
 import es.darioerades.notas.datos.COLOR_LAPIZ
 import es.darioerades.notas.datos.Documento
+import es.darioerades.notas.datos.ENTRADA_SALIDA
 import es.darioerades.notas.datos.ESPERA
 import es.darioerades.notas.datos.Fondo
 import es.darioerades.notas.datos.FondoPdf
@@ -342,56 +343,87 @@ class Renderizador(private val contexto: Context, val adjuntos: Adjuntos) {
         canvas.restore()
     }
 
+    /** Las tablas con cabecera van sobre una tarjeta redondeada de líneas suaves; las libres, con sus líneas tal cual */
     fun dibujarTabla(canvas: Canvas, t: Tabla, oscuro: Boolean) {
         val pin = pinceles.get()!!
         val color = colorVisible(t.color, oscuro)
+        val marco = t.limites
+        val radio = t.altoFila * 0.28f
         val relleno = pin.relleno
         relleno.style = Paint.Style.FILL
-        val derecha = t.x + t.ancho
-        val abajo = t.y + t.alto
         if (t.cabecera) {
-            relleno.color = (color and 0xFFFFFF) or 0x14000000
-            canvas.drawRect(t.x, t.y, derecha, t.y + t.altoFila, relleno)
-        }
-        val azul = if (oscuro) 0xFF8FA5FF.toInt() else 0xFF2F4FD0.toInt()
-        val margen = t.altoFila * 0.12f
-        t.celdas.forEachIndexed { f, fila ->
-            var x = t.x
-            val y = t.y + f * t.altoFila
-            fila.forEachIndexed { c, valor ->
-                val ancho = t.anchos[c]
-                if (valor.isNotEmpty()) {
-                    val tocada = t.rellenable(f, c)
-                    // En la planificación se tiñe lo que ejecuta la CPU, para verlo de un vistazo
-                    if (tocada && t.tipo == TipoTabla.PROCESOS && valor != ESPERA) {
-                        relleno.color = (azul and 0xFFFFFF) or 0x26000000
-                        canvas.drawRect(x, y, x + ancho, y + t.altoFila, relleno)
-                    }
-                    val p = pin.texto
-                    p.typeface = if (t.cabecera && f == 0) Typeface.DEFAULT_BOLD else Typeface.SANS_SERIF
-                    p.color = if (tocada) azul else color
-                    p.textSize = t.altoFila * 0.5f
-                    val medido = p.measureText(valor)
-                    val hueco = ancho - margen * 2
-                    if (medido > hueco) p.textSize *= hueco / medido
-                    canvas.drawText(valor, x + (ancho - p.measureText(valor)) / 2, y + (t.altoFila - p.ascent() - p.descent()) / 2, p)
-                }
-                x += ancho
-            }
+            relleno.color = colorPapel(oscuro)
+            canvas.drawRoundRect(marco, radio, radio, relleno)
+            canvas.save()
+            canvas.clipPath(Path().apply { addRoundRect(marco, radio, radio, Path.Direction.CW) })
+            relleno.color = conAlfa(color, 0x14)
+            canvas.drawRect(marco.left, marco.top, marco.right, marco.top + t.altoFila, relleno)
+            canvas.restore()
         }
         val p = pin.trazo
         p.pathEffect = null
-        p.strokeCap = Paint.Cap.SQUARE
+        p.strokeCap = if (t.cabecera) Paint.Cap.BUTT else Paint.Cap.SQUARE
         p.strokeWidth = t.grosor
-        p.color = color
-        for (f in 0..t.filas) canvas.drawLine(t.x, t.y + f * t.altoFila, derecha, t.y + f * t.altoFila, p)
+        p.color = if (t.cabecera) conAlfa(color, 0x38) else color
+        for (f in (if (t.cabecera) 1 until t.filas else 0..t.filas)) canvas.drawLine(marco.left, t.y + f * t.altoFila, marco.right, t.y + f * t.altoFila, p)
         var x = t.x
         for (c in 0..t.columnas) {
-            // Una raya más gruesa separa los datos de lo que hay que rellenar
-            p.strokeWidth = if (t.fijas > 0 && c == t.fijas) t.grosor * 2 else t.grosor
-            canvas.drawLine(x, t.y, x, abajo, p)
+            // Una raya más marcada separa los datos de lo que hay que rellenar
+            val separa = t.fijas > 0 && c == t.fijas
+            if (separa) p.color = conAlfa(color, 0x90)
+            if (!t.cabecera || c in 1 until t.columnas) canvas.drawLine(x, marco.top, x, marco.bottom, p)
+            if (separa) p.color = conAlfa(color, 0x38)
             if (c < t.columnas) x += t.anchos[c]
         }
+        if (t.cabecera) canvas.drawRoundRect(marco, radio, radio, p)
+
+        t.celdas.forEachIndexed { f, fila ->
+            x = t.x
+            fila.forEachIndexed { c, valor ->
+                if (valor.isNotEmpty()) dibujarCelda(canvas, t, f, c, valor, x, color, oscuro, pin)
+                x += t.anchos[c]
+            }
+        }
+    }
+
+    private fun dibujarCelda(canvas: Canvas, t: Tabla, f: Int, c: Int, valor: String, x: Float, color: Int, oscuro: Boolean, pin: Pinceles) {
+        val tocada = t.rellenable(f, c)
+        val y = t.y + f * t.altoFila
+        val ancho = t.anchos[c]
+        val texto = pin.texto
+        texto.typeface = if (t.cabecera && f == 0) Typeface.DEFAULT_BOLD else Typeface.SANS_SERIF
+        texto.color = if (tocada) (if (oscuro) 0xFF8FA5FF.toInt() else 0xFF2F4FD0.toInt()) else color
+        if (t.tipo == TipoTabla.PROCESOS && f > 0 && (tocada || c == 0)) {
+            // Lleno = ejecuta, tenue = espera, solo el borde = E/S
+            val propio = t.colorProceso(f)
+            val margen = t.altoFila * 0.09f
+            val ficha = RectF(x + margen, y + margen, x + ancho - margen, y + t.altoFila - margen)
+            val radio = t.altoFila * 0.22f
+            val lleno = c == 0 || (valor != ESPERA && valor != ENTRADA_SALIDA)
+            pin.relleno.style = Paint.Style.FILL
+            pin.relleno.color = if (lleno) propio else conAlfa(propio, if (valor == ESPERA) 0x2E else 0x10)
+            canvas.drawRoundRect(ficha, radio, radio, pin.relleno)
+            if (valor == ENTRADA_SALIDA) {
+                pin.trazo.pathEffect = null
+                pin.trazo.color = propio
+                pin.trazo.strokeWidth = t.altoFila * 0.05f
+                canvas.drawRoundRect(ficha, radio, radio, pin.trazo)
+            }
+            texto.typeface = Typeface.DEFAULT_BOLD
+            texto.color = if (lleno) Color.WHITE else if (oscuro) aclarar(propio) else propio
+        }
+        texto.textSize = t.altoFila * 0.5f
+        val medido = texto.measureText(valor)
+        val hueco = ancho - t.altoFila * 0.3f
+        if (medido > hueco) texto.textSize *= hueco / medido
+        canvas.drawText(valor, x + (ancho - texto.measureText(valor)) / 2, y + (t.altoFila - texto.ascent() - texto.descent()) / 2, texto)
+    }
+
+    private fun conAlfa(color: Int, alfa: Int) = (color and 0xFFFFFF) or (alfa shl 24)
+
+    private fun aclarar(color: Int): Int {
+        val canal = { v: Int -> v + (255 - v) * 2 / 5 }
+        return Color.rgb(canal(Color.red(color)), canal(Color.green(color)), canal(Color.blue(color)))
     }
 
     fun medirAncho(contenido: String, tamano: Float, fuente: String): Float {

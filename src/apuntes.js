@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { PDFDocument } from "pdf-lib";
 import puppeteer from "puppeteer-core";
+import { incrustar, numeroEnlace } from "./tablas.js";
 
 // Apuntes maquetados por Claude: HTML + el kit de public/apuntes, impreso a PDF con Chromium.
 // La tablet usa ese PDF como fondo de las páginas de una nota, para poder escribir encima.
@@ -99,8 +100,11 @@ export function opciones(entrada) {
   };
 }
 
-/** Devuelve el PDF y la lista de avisos (diagramas o fórmulas que no compilan, imágenes que no cargan…) */
-export async function renderizarPdf(o) {
+/** Devuelve el PDF, la lista de avisos (diagramas o fórmulas que no compilan, imágenes que no cargan…) y las tablas
+ * interactivas con su página y su sitio. Con dibujarTablas salen pintadas en el PDF; si no, se deja su hueco */
+export async function renderizarPdf(o, { dibujarTablas = false } = {}) {
+  const incrustado = incrustar(o.html, UNIDADES_POR_PX);
+  o = { ...o, html: incrustado.html };
   const [ancho] = TAMANOS[o.tamano];
   const contexto = await (await obtenerNavegador()).createBrowserContext();
   const avisos = [];
@@ -124,6 +128,7 @@ export async function renderizarPdf(o) {
     // El fondo del html solo se imprime dentro de los márgenes: el contenido sale sin fondo y luego se
     // estampa encima de una hoja de papel impresa sin márgenes
     await pagina.evaluate(() => document.documentElement.classList.add("solo-contenido"));
+    if (!dibujarTablas) await pagina.addStyleTag({ content: OCULTAR_TABLAS });
     const contenido = await pagina.pdf({
       preferCSSPageSize: true,
       printBackground: true,
@@ -135,11 +140,32 @@ export async function renderizarPdf(o) {
     await pagina.evaluate(() => document.documentElement.classList.replace("solo-contenido", "solo-papel"));
     await pagina.addStyleTag({ content: "@page { margin: 0 !important; }" });
     const papel = await pagina.pdf({ preferCSSPageSize: true, printBackground: true, pageRanges: "1" });
-    return { pdf: await sobrePapel(contenido, papel), avisos };
+    const tablas = incrustado.tablas.length ? await situarTablas(contenido, incrustado.tablas) : [];
+    if (tablas.length < incrustado.tablas.length) avisos.push("Alguna tabla interactiva no ha quedado en ninguna página");
+    return { pdf: await sobrePapel(contenido, papel), avisos: [...incrustado.avisos, ...avisos], tablas };
   } finally {
     enCurso.delete(id);
     await contexto.close().catch(() => {});
   }
+}
+
+const OCULTAR_TABLAS = ".tabla-puesta svg { visibility: hidden !important; }";
+const UNIDADES_POR_PT = 1240 / 595.28;
+
+/** En qué página y dónde ha quedado cada tabla, en unidades de la tablet, por los enlaces del PDF */
+async function situarTablas(pdf, tablas) {
+  const mupdf = await import("mupdf");
+  const doc = mupdf.Document.openDocument(pdf, "application/pdf");
+  const puestas = [];
+  for (let i = 0; i < doc.countPages(); i++) {
+    for (const enlace of doc.loadPage(i).getLinks()) {
+      const n = numeroEnlace(enlace.getURI());
+      if (n === null || puestas.some(p => p.tabla === tablas[n])) continue;
+      const [x0, y0, x1] = enlace.getBounds().map(v => v * UNIDADES_POR_PT);
+      puestas.push({ pagina: i + 1, x: x0, y: y0, ancho: x1 - x0, tabla: tablas[n] });
+    }
+  }
+  return puestas;
 }
 
 // Texto con fórmulas entre $...$, $$...$$, \(...\) o \[...\] (lo que Claude escribe en una nota por MCP)
@@ -211,7 +237,9 @@ const UNIDADES_POR_PX = 1240 / ((210 * 96) / 25.4);
 
 /** Maqueta el HTML del kit como un único PNG transparente (sin papel, sin pie ni saltos de página), para
  * pegarlo en una pizarra infinita. ancho y alto vienen en unidades de la página */
-export async function apuntesAPng(o, anchoUnidades) {
+export async function apuntesAPng(o, anchoUnidades, { dibujarTablas = false } = {}) {
+  const incrustado = incrustar(o.html, UNIDADES_POR_PX);
+  o = { ...o, html: incrustado.html };
   const ESCALA = 2.5;
   const anchoPx = Math.round(anchoUnidades ? anchoUnidades / UNIDADES_POR_PX : ((TAMANOS[o.tamano][0] - 2 * o.margen) * 96) / 25.4);
   const contexto = await (await obtenerNavegador()).createBrowserContext();
@@ -235,8 +263,11 @@ export async function apuntesAPng(o, anchoUnidades) {
       const r = document.body.getBoundingClientRect();
       return { width: Math.ceil(Math.max(r.width, document.body.scrollWidth)), height: Math.ceil(Math.max(r.height, document.body.scrollHeight)) };
     });
+    if (!dibujarTablas) await pagina.addStyleTag({ content: OCULTAR_TABLAS });
+    const cajas = await pagina.$$eval(".tabla-puesta", els => els.map(el => el.getBoundingClientRect()).map(r => [r.x + scrollX, r.y + scrollY, r.width]));
+    const tablas = cajas.map((c, i) => ({ x: c[0] * UNIDADES_POR_PX, y: c[1] * UNIDADES_POR_PX, ancho: c[2] * UNIDADES_POR_PX, tabla: incrustado.tablas[i] }));
     const png = Buffer.from(await pagina.screenshot({ clip: { x: 0, y: 0, width, height }, omitBackground: true, captureBeyondViewport: true }));
-    return { png, ancho: width * UNIDADES_POR_PX, alto: height * UNIDADES_POR_PX, avisos };
+    return { png, ancho: width * UNIDADES_POR_PX, alto: height * UNIDADES_POR_PX, avisos: [...incrustado.avisos, ...avisos], tablas };
   } finally {
     enCurso.delete(id);
     await contexto.close().catch(() => {});

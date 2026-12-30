@@ -80,6 +80,8 @@ data class Adicion(
     // Imagen que en realidad es texto (LaTeX renderizado en el servidor): la goma la borra como un trazo
     val borrable: Boolean = false,
     val tabla: TablaPedida? = null,
+    // Tablas que van encima de la imagen (apuntes pegados en una pizarra), con x, y desde su esquina
+    val tablas: List<TablaColocada> = emptyList(),
 )
 
 /** Tabla pedida por MCP (crear_tabla): el servidor manda las celdas ya hechas, con su cabecera */
@@ -91,7 +93,13 @@ data class TablaPedida(
     val cabecera: Boolean = true,
     val altoFila: Float = 50f,
     val anchoCelda: Float? = null,
+    val anchos: List<Float>? = null,
+    val colores: List<String?> = emptyList(),
 )
+
+/** Tabla interactiva de unos apuntes maquetados: el servidor le deja el hueco en la página y aquí se pone encima */
+@Serializable
+data class TablaColocada(val pagina: Int = 1, val x: Float, val y: Float, val ancho: Float, val tabla: TablaPedida)
 
 /** Apuntes maquetados por Claude (MCP crear_apuntes): un PDF que se convierte en nota nueva, o en
  * páginas añadidas al final de notaId */
@@ -101,6 +109,7 @@ data class ApuntePendiente(
     val titulo: String = "",
     val carpeta: List<String> = emptyList(),
     val notaId: String? = null,
+    val tablas: List<TablaColocada> = emptyList(),
 )
 
 /** Nota creada desde fuera (MCP crear_pizarra) con un id ya reservado en el servidor */

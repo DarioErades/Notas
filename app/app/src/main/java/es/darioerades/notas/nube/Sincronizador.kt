@@ -4,6 +4,7 @@ import android.graphics.Color
 import android.graphics.RectF
 import es.darioerades.notas.Aplicacion
 import es.darioerades.notas.datos.COLORES_CARPETA
+import es.darioerades.notas.datos.COLORES_PROCESOS
 import es.darioerades.notas.datos.Documento
 import es.darioerades.notas.datos.Fondo
 import es.darioerades.notas.datos.Herramienta
@@ -49,7 +50,7 @@ sealed interface EstadoNube {
 
 sealed interface ContenidoAdicion {
     data class DeTexto(val texto: Texto) : ContenidoAdicion
-    data class DeImagen(val imagen: Imagen) : ContenidoAdicion
+    data class DeImagen(val imagen: Imagen, val tablas: List<Tabla> = emptyList()) : ContenidoAdicion
     data class DeTrazo(val trazo: Trazo) : ContenidoAdicion
     data class DeTabla(val tabla: Tabla) : ContenidoAdicion
 }
@@ -58,7 +59,7 @@ private fun tablaPedida(p: TablaPedida, x: Float, y: Float, color: Int, renderiz
     val columnas = p.celdas.maxOfOrNull { it.size } ?: return null
     if (columnas == 0) return null
     val celdas = p.celdas.map { fila -> List(columnas) { fila.getOrElse(it) { "" } } }
-    val anchos = List(columnas) { c ->
+    val anchos = p.anchos?.takeIf { it.size == columnas } ?: List(columnas) { c ->
         val medido = celdas.maxOf { renderizador.medirAncho(it[c], p.altoFila * 0.5f, "sans") } + p.altoFila * 0.5f
         when (p.tipo) {
             TipoTabla.PROCESOS -> if (c < p.fijas) maxOf(p.altoFila * 1.44f, medido) else p.altoFila
@@ -66,8 +67,16 @@ private fun tablaPedida(p: TablaPedida, x: Float, y: Float, color: Int, renderiz
             TipoTabla.LIBRE -> maxOf(p.anchoCelda ?: (p.altoFila * 2), medido)
         }
     }
-    return Tabla(p.tipo, x, y, celdas, anchos, p.altoFila, color, fijas = p.fijas, cabecera = p.cabecera)
+    val colores = p.colores.mapIndexed { i, c -> colorDe(c) ?: COLORES_PROCESOS[i % COLORES_PROCESOS.size] }
+    return Tabla(p.tipo, x, y, celdas, anchos, p.altoFila, color, fijas = p.fijas, cabecera = p.cabecera, colores = colores)
 }
+
+private fun colorDe(hex: String?) = hex?.let { runCatching { Color.parseColor(it) }.getOrNull() }
+
+private const val TINTA_TABLA = 0xFF1D1D1F.toInt()
+
+private fun colocar(c: TablaColocada, origenX: Float, origenY: Float, renderizador: Renderizador): Tabla? =
+    tablaPedida(c.tabla, origenX + c.x, origenY + c.y, TINTA_TABLA, renderizador)?.let { it.transformado(it.x, it.y, c.ancho / it.ancho, 0f, 0f) }
 
 /** Calcula el Texto, la Imagen o el Trazo de una adición: en la posición y el tamaño que se hayan
  * pedido, o si no debajo de lo último que haya en esa página; null si faltan datos. Lo usan tanto
@@ -103,7 +112,10 @@ fun construirContenidoAdicion(documento: Documento, indice: Int, adicion: Adicio
                     tamanoPx.width * factor to tamanoPx.height * factor
                 }
             }
-            ContenidoAdicion.DeImagen(Imagen(archivo, x, y, anchoImagen, altoImagen, matematica = adicion.borrable))
+            ContenidoAdicion.DeImagen(
+                Imagen(archivo, x, y, anchoImagen, altoImagen, matematica = adicion.borrable),
+                adicion.tablas.mapNotNull { colocar(it, x, y, renderizador) },
+            )
         }
         "figura" -> {
             val tipo = adicion.figura?.let { nombre -> runCatching { TipoFigura.valueOf(nombre.uppercase()) }.getOrNull() } ?: return null
@@ -283,7 +295,7 @@ class Sincronizador(private val app: Aplicacion, private val repositorio: Reposi
         val pagina = paginas[indice]
         val nueva = when (contenido) {
             is ContenidoAdicion.DeTexto -> pagina.copy(textos = pagina.textos + contenido.texto)
-            is ContenidoAdicion.DeImagen -> pagina.copy(imagenes = pagina.imagenes + contenido.imagen)
+            is ContenidoAdicion.DeImagen -> pagina.copy(imagenes = pagina.imagenes + contenido.imagen, tablas = pagina.tablas + contenido.tablas)
             is ContenidoAdicion.DeTrazo -> pagina.copy(trazos = pagina.trazos + contenido.trazo)
             is ContenidoAdicion.DeTabla -> pagina.copy(tablas = pagina.tablas + contenido.tabla)
         }
@@ -310,7 +322,9 @@ class Sincronizador(private val app: Aplicacion, private val repositorio: Reposi
     private fun aplicarApunte(apunte: ApuntePendiente) {
         val origen = "apunte:${apunte.apunteId}"
         if (repositorio.existeOrigen(origen)) return
-        val paginas = app.renderizador.adjuntos.importarPdf(cliente.descargarApunte(apunte.apunteId))
+        val paginas = app.renderizador.adjuntos.importarPdf(cliente.descargarApunte(apunte.apunteId)).mapIndexed { i, pagina ->
+            pagina.copy(tablas = apunte.tablas.filter { it.pagina == i + 1 }.mapNotNull { colocar(it, 0f, 0f, app.renderizador) })
+        }
         if (paginas.isEmpty()) return
         val destino = apunte.notaId?.let { repositorio.nota(it) }?.let { repositorio.leerDocumento(it.id) }
         if (apunte.notaId != null && destino != null && !destino.esPizarra) {

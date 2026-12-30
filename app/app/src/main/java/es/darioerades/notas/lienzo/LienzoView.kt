@@ -439,9 +439,9 @@ class LienzoView(contexto: Context, private val render: Renderizador) : View(con
         confirmar(conPagina(documento, pagina, documento.paginas[pagina].let { it.copy(trazos = it.trazos + trazo) }))
     }
 
-    fun insertarImagenEn(pagina: Int, imagen: Imagen) {
+    fun insertarImagenEn(pagina: Int, imagen: Imagen, tablas: List<Tabla> = emptyList()) {
         if (pagina > documento.paginas.lastIndex) return
-        confirmar(conPagina(documento, pagina, documento.paginas[pagina].let { it.copy(imagenes = it.imagenes + imagen) }))
+        confirmar(conPagina(documento, pagina, documento.paginas[pagina].let { it.copy(imagenes = it.imagenes + imagen, tablas = it.tablas + tablas) }))
     }
 
     fun insertarTablaEn(pagina: Int, tabla: Tabla) {

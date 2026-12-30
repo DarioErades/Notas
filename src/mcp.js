@@ -223,13 +223,14 @@ function crearServidor() {
         "- verdad: tabla de la verdad. Con las variables (1 a 4) salen todas las combinaciones, en el orden VVV, VVF, VFV… FFF; las " +
         "columnas de las fórmulas quedan en blanco y el usuario pone V o F tocando cada celda.\n" +
         "- procesos: planificación de CPU (FCFS, SJF, SRTF, Round Robin, prioridades…). Una fila por proceso con su llegada y su " +
-        "ráfaga, y una columna por unidad de tiempo. El usuario la rellena tocando: letra del proceso = ejecuta, guion = espera, " +
-        "vacía = no ha llegado o ya ha terminado. Pon el enunciado aparte (algoritmo, quantum, si es expropiativo, criterio de " +
+        "ráfaga, y una columna por unidad de tiempo, con un color por proceso. El usuario la rellena tocando: letra del proceso = ejecuta, guion = espera, " +
+        "E/S = entrada/salida, vacía = no ha llegado o ya ha terminado. Pon el enunciado aparte (algoritmo, quantum, si es expropiativo, criterio de " +
         "desempate y a qué columna corresponde cada llegada) con escribir_en_nota, encima de la tabla.\n" +
         "- libre: tabla normal, en blanco para escribir a mano o con el texto que le des.\n" +
         "Para corregir lo que ha rellenado el usuario, usa ver_nota: las celdas vienen exactas en el texto, además de en la imagen. " +
         "No le des la solución al ponerle un ejercicio; para enseñar una tabla ya resuelta están valores y solucion.\n" +
-        "Coordenadas como en escribir_en_nota: una hoja A4 mide 1240x1754. Aparece cuando la tablet sincroniza. Necesita la app v70 o posterior.",
+        "Coordenadas como en escribir_en_nota: una hoja A4 mide 1240x1754. Aparece cuando la tablet sincroniza. Necesita la app v70 o posterior (v71 para la E/S).\n" +
+        "Para un ejercicio maquetado, con el enunciado y la tabla en la misma hoja, mejor crear_apuntes con un tabla-interactiva (ver guia_apuntes).",
       inputSchema: {
         id: z.string().describe("id de la nota o pizarra"),
         usuario: z.string().describe(`Usuario de la tablet${NOMBRES}`),
@@ -245,12 +246,14 @@ function crearServidor() {
         procesos: z.array(z.object({
           nombre: z.string().min(1).max(4).describe("Corto, p. ej. A o P1"),
           llegada: z.number().int().min(0),
-          rafaga: z.number().int().min(1),
+          rafaga: z.number().int().min(1).optional().describe("Tiempo de CPU, si no hace E/S"),
+          fases: z.array(z.number().int().min(1)).max(9).optional().describe("Si hace E/S, en vez de rafaga: CPU, E/S, CPU… p. ej. [3, 2, 4]. Obliga a dar instantes"),
           prioridad: z.number().int().optional(),
+          color: z.string().regex(/^#[0-9a-f]{6}$/i).optional().describe("#rrggbb. Por defecto, uno distinto por proceso"),
         })).max(20).optional().describe("procesos: los del ejercicio"),
         instantes: z.number().int().min(1).max(100).optional().describe("procesos: cuántas columnas de tiempo. Por defecto, las justas hasta que acaban todos"),
         primerInstante: z.number().int().min(0).max(1).optional().describe("procesos: número de la primera columna de tiempo. Por defecto 1"),
-        solucion: z.array(z.string()).optional().describe("procesos, solo para darla resuelta: por cada proceso, un carácter por columna: X ejecuta, - espera, espacio vacía. P. ej. [\"XXX\", \" --XX\"]"),
+        solucion: z.array(z.string()).optional().describe("procesos, solo para darla resuelta: por cada proceso, un carácter por columna: X ejecuta, - espera, E entrada/salida, espacio vacía. P. ej. [\"XXX\", \" --XX\"]"),
         cabecera: z.array(z.string()).optional().describe("libre: títulos de las columnas"),
         filas: z.array(z.array(z.string())).optional().describe("libre: contenido por filas, sin la cabecera; deja \"\" en lo que haya que rellenar"),
         numFilas: z.number().int().min(1).max(100).optional().describe("libre: filas en total, sin contar la cabecera (las que falten van en blanco)"),
@@ -302,6 +305,15 @@ function crearServidor() {
   };
   const textoAvisos = avisos => (avisos.length ? `\n\nAvisos (revísalos):\n- ${[...new Set(avisos)].join("\n- ")}` : "");
 
+  const avisoTablas = async (usuario, tablas) => {
+    if (!tablas.length) return "";
+    const version = Number((await almacen.ultimaConsultaApuntes(usuario))?.version);
+    return `\n\nTablas interactivas: ${tablas.length}. En la imagen se ve su hueco; la tabla la pinta la tablet encima.` +
+      (version && version < almacen.VERSION_TABLAS_APUNTES
+        ? ` OJO: la tablet tiene la versión ${version} de la app y hace falta la ${almacen.VERSION_TABLAS_APUNTES}: esto espera en cola hasta que se actualice (Ajustes → Buscar actualización).`
+        : "");
+  };
+
   servidor.registerTool(
     "guia_apuntes",
     {
@@ -328,12 +340,12 @@ function crearServidor() {
     },
     async entrada => {
       if (entrada.pizarra) {
-        const { png, ancho, alto, avisos } = await maquetar(entrada, o => apuntes.apuntesAPng(o, entrada.ancho));
+        const { png, ancho, alto, avisos } = await maquetar(entrada, o => apuntes.apuntesAPng(o, entrada.ancho, { dibujarTablas: true }));
         return {
           content: [mensaje(`${Math.round(ancho)}x${Math.round(alto)} unidades de pizarra.${textoAvisos(avisos)}`), { type: "image", data: png.toString("base64"), mimeType: "image/png" }],
         };
       }
-      const { pdf, avisos } = await maquetar(entrada, apuntes.renderizarPdf);
+      const { pdf, avisos } = await maquetar(entrada, o => apuntes.renderizarPdf(o, { dibujarTablas: true }));
       const { total, contenido } = await imagenesDe(pdf, entrada.desde ?? 1, entrada.paginas ?? 4);
       return { content: [mensaje(`${total} página(s).${textoAvisos(avisos)}`), ...contenido] };
     }
@@ -348,7 +360,7 @@ function crearServidor() {
         "una nota nueva cuyas páginas llevan ese PDF de fondo, para escribir encima con el lápiz. Con notaId, las páginas se " +
         "añaden al final de esa nota en vez de crear una. Si notaId es una pizarra infinita, los apuntes se pegan en ella como " +
         "una imagen (sin papel de fondo ni pie), debajo de lo último que haya o en x/y: útil para copiar enunciados con buen " +
-        "formato. Llama antes a guia_apuntes y revisa el resultado con " +
+        "formato. Los ejercicios pueden llevar tablas que el usuario rellena tocando, como la de planificación de procesos (tabla-interactiva, en la guía). Llama antes a guia_apuntes y revisa el resultado con " +
         "previsualizar_apuntes. No es instantáneo: la nota aparece cuando la tablet sincroniza (al abrir la app o volver a la biblioteca).",
       inputSchema: {
         usuario: z.string().describe(`Usuario de la tablet${NOMBRES}`),
@@ -366,24 +378,24 @@ function crearServidor() {
         return { content: [mensaje("No existe esa nota para ese usuario")], isError: true };
       }
       if (destino?.tipo === "pizarra") {
-        const { png, ancho, alto, avisos } = await maquetar(entrada, o => apuntes.apuntesAPng(o, entrada.ancho));
+        const { png, ancho, alto, avisos, tablas } = await maquetar(entrada, o => apuntes.apuntesAPng(o, entrada.ancho));
         await almacen.anadirContenido(usuario, destino.id, {
           pagina: entrada.pagina ?? null, x: entrada.x ?? null, y: entrada.y ?? null,
-          tipo: "imagen", datos: png.toString("base64"), mimeType: "image/png", ancho, alto, borrable: true,
+          tipo: "imagen", datos: png.toString("base64"), mimeType: "image/png", ancho, alto, borrable: true, tablas,
         });
         return {
           content: [
-            mensaje(`Pegado en la pizarra "${almacen.rutaTexto(destino)}" (${Math.round(ancho)}x${Math.round(alto)} unidades). Se pintará en la tablet la próxima vez que sincronice.${textoAvisos(avisos)}`),
+            mensaje(`Pegado en la pizarra "${almacen.rutaTexto(destino)}" (${Math.round(ancho)}x${Math.round(alto)} unidades). Se pintará en la tablet la próxima vez que sincronice.${await avisoTablas(usuario, tablas)}${textoAvisos(avisos)}`),
             { type: "image", data: png.toString("base64"), mimeType: "image/png" },
           ],
         };
       }
-      const { pdf, avisos } = await maquetar(entrada, apuntes.renderizarPdf);
+      const { pdf, avisos, tablas } = await maquetar(entrada, apuntes.renderizarPdf);
       const { total, contenido } = await imagenesDe(pdf, 1, 1);
       const carpeta = (entrada.carpeta ?? "").split("/").map(c => c.trim()).filter(Boolean);
       const apunte = await almacen.guardarApunte(
         usuario,
-        { titulo: entrada.titulo, carpeta, notaId: entrada.notaId ?? null, paginas: total, avisos: [...new Set(avisos)].slice(0, 20) },
+        { titulo: entrada.titulo, carpeta, notaId: entrada.notaId ?? null, paginas: total, avisos: [...new Set(avisos)].slice(0, 20), tablas },
         pdf
       );
       const donde = entrada.notaId ? "se añadirán al final de la nota indicada" : `se creará la nota "${[...carpeta, entrada.titulo].join(" / ")}"`;
@@ -392,7 +404,7 @@ function crearServidor() {
         ? ""
         : `\n\nOJO: la tablet de ${usuario} nunca ha consultado los apuntes pendientes, así que probablemente tiene una versión de la app anterior a la 55, que no sabe recibirlos. Hay que actualizarla (Ajustes → Buscar actualización); el apunte queda en cola y llegará después.`;
       return {
-        content: [mensaje(`Apuntes en cola (id ${apunte.apunteId}, ${total} página(s)): ${donde} en cuanto la tablet de ${usuario} sincronice. Con estado_apuntes puedes comprobar si ha llegado.${aviso}${textoAvisos(avisos)}`), ...contenido],
+        content: [mensaje(`Apuntes en cola (id ${apunte.apunteId}, ${total} página(s)): ${donde} en cuanto la tablet de ${usuario} sincronice. Con estado_apuntes puedes comprobar si ha llegado.${aviso}${await avisoTablas(usuario, tablas)}${textoAvisos(avisos)}`), ...contenido],
       };
     }
   );

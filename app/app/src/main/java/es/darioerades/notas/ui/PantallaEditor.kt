@@ -571,7 +571,7 @@ fun PantallaEditor(app: Aplicacion, notaId: String, alSalir: () -> Unit) {
         val indice = (objetivo - 1).coerceIn(0, doc.paginas.lastIndex)
         when (val contenido = construirContenidoAdicion(doc, indice, adicion, app.renderizador)) {
             is ContenidoAdicion.DeTexto -> lienzo.insertarTexto(indice, contenido.texto)
-            is ContenidoAdicion.DeImagen -> lienzo.insertarImagenEn(indice, contenido.imagen)
+            is ContenidoAdicion.DeImagen -> lienzo.insertarImagenEn(indice, contenido.imagen, contenido.tablas)
             is ContenidoAdicion.DeTrazo -> lienzo.insertarTrazo(indice, contenido.trazo)
             is ContenidoAdicion.DeTabla -> lienzo.insertarTablaEn(indice, contenido.tabla)
             null -> Unit

@@ -84,7 +84,8 @@ r.delete("/api/notas/adiciones/:adicionId", exigirToken, envolver(async (req, re
 
 r.get("/api/apuntes", exigirToken, envolver(async (req, res) => {
   await almacen.registrarConsultaApuntes(usuarioDe(req), req.get("x-version"));
-  res.json(await almacen.listarApuntes(usuarioDe(req)));
+  const version = Number(req.get("x-version")) || 0;
+  res.json((await almacen.listarApuntes(usuarioDe(req))).filter(a => !a.tablas?.length || version >= almacen.VERSION_TABLAS_APUNTES));
 }));
 
 r.post("/api/apuntes/:apunteId/error", exigirToken, json, envolver(async (req, res) => {

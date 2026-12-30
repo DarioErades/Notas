@@ -86,6 +86,24 @@ Estudio: `.tarjetas` (flashcards: `<div class="tarjetas"><div><b>Pregunta</b><sp
 `c3` para 3 columnas), `.comparar` (dos columnas enfrentadas: `<div class="comparar"><div><h4>A</h4>…</div><div><h4>B</h4>…</div></div>`),
 `.mapa` (mapa conceptual simple: `<div class="mapa"><div class="centro-mapa">Célula</div><div class="ramas"><div>…</div></div></div>`).
 
+## Tablas interactivas (ejercicios para rellenar tocando)
+
+`<div class="tabla-interactiva"><script type="application/json">{…}</script></div>` pone en la hoja una tabla que el
+estudiante rellena tocando las casillas en la tablet. El JSON lleva los mismos campos que la herramienta `crear_tabla`
+(sin `id`, `pagina`, `x`, `y`); `altoFila` es 56 por defecto y, si no cabe a lo ancho, se reduce entera.
+
+- **Planificación de procesos** (FCFS, SJF, SRTF, Round Robin…), con un color por proceso y casillas redondeadas:
+  `{"tipo":"procesos","procesos":[{"nombre":"A","llegada":0,"rafaga":3},{"nombre":"B","llegada":1,"rafaga":6}]}`.
+  Con E/S, `fases` en vez de `rafaga` (CPU, E/S, CPU…) y las columnas en `instantes`:
+  `{"tipo":"procesos","instantes":16,"procesos":[{"nombre":"A","llegada":0,"fases":[3,2,4]},{"nombre":"B","llegada":1,"rafaga":5}]}`.
+  Colores propios con `"color":"#rrggbb"` en cada proceso. Cada toque pasa de la letra (ejecuta) a – (espera), E/S y vacía:
+  explícalo en una línea del enunciado, junto con el algoritmo, el quantum, los desempates y a qué columna corresponde cada llegada.
+- **Tabla de la verdad**: `{"tipo":"verdad","variables":["p","q"],"formulas":["p → q"]}`.
+- **Libre**, para escribir a mano (tiempos de retorno y espera…): `{"tipo":"libre","cabecera":["Proceso","Retorno","Espera"],"filas":[["A"],["B"]]}`.
+
+No pongas la solución en un ejercicio. Para enseñar uno resuelto, `solucion` o `valores`. Hasta 21 columnas de tiempo caben bien
+en A4 vertical; con más, usa `A4-horizontal`. En la vista previa sale dibujada; en la tablet, la tabla ocupa ese mismo sitio.
+
 ## Fórmulas (KaTeX)
 
 `$...$` en línea, `$$...$$` o `\[...\]` en bloque, química con `\ce{H2O}`. Pon un dólar literal como `\$` o dentro de

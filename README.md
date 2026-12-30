@@ -8,7 +8,7 @@ Una app hecha con [Claude](https://claude.com/claude-code) para estudiar mi carr
 
 ![Node.js](https://img.shields.io/badge/Node.js-22-339933?logo=nodedotjs&logoColor=white)
 ![Express](https://img.shields.io/badge/Express-5-000000?logo=express&logoColor=white)
-![MCP](https://img.shields.io/badge/MCP-18_herramientas-7c5cd6)
+![MCP](https://img.shields.io/badge/MCP-19_herramientas-7c5cd6)
 ![Docker](https://img.shields.io/badge/Docker-listo-2496ED?logo=docker&logoColor=white)
 ![Hecho con Claude](https://img.shields.io/badge/hecho_con-Claude-D97757?logo=claude&logoColor=white)
 
@@ -22,6 +22,7 @@ Una app hecha con [Claude](https://claude.com/claude-code) para estudiar mi carr
 
 - **Notas en vivo**: escribes en la tablet y la nota se actualiza sola en el navegador.
 - **Claude lee tu letra y te contesta en la nota**: ve las páginas como imagen y puede añadir texto, fórmulas, figuras o correcciones encima.
+- **Tablas interactivas**: tablas de la verdad y de planificación de procesos que se rellenan tocando, y tablas en blanco que crecen por filas y columnas.
 - **Apuntes maquetados**: Claude los diseña, y llegan a la tablet como una nota sobre la que puedes escribir.
 - **Matemáticas a mano**: reconoce una expresión, la resuelve y devuelve el resultado y los pasos ya dibujados.
 - **Recortes de PDF**: saca una figura de una hoja de problemas y la reutiliza en cualquier nota.
@@ -122,7 +123,7 @@ https://tu-dominio.es/notas/mcp/<NOTAS_TOKEN>
 | Para | Herramientas |
 |---|---|
 | Leer notas | `listar_notas` · `buscar_notas` · `ver_nota` · `ultima_nota` |
-| Escribir en ellas | `escribir_en_nota` · `crear_pizarra` · `crear_paginas_pizarra` |
+| Escribir en ellas | `escribir_en_nota` · `crear_tabla` · `crear_pizarra` · `crear_paginas_pizarra` |
 | Maquetar apuntes | `guia_apuntes` · `previsualizar_apuntes` · `crear_apuntes` · `estado_apuntes` |
 | Trabajar con PDF | `subir_pdf` · `ver_pagina_pdf` · `buscar_en_pdf` · `recortar_pdf` · `listar_recortes` |
 | Google Drive | `conectar_drive` · `buscar_en_drive` |

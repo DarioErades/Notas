@@ -151,13 +151,15 @@ data class Contenido(
     val trazos: List<Trazo> = emptyList(),
     val textos: List<Texto> = emptyList(),
     val imagenes: List<Imagen> = emptyList(),
+    val tablas: List<Tabla> = emptyList(),
 ) {
-    val vacio get() = trazos.isEmpty() && textos.isEmpty() && imagenes.isEmpty()
+    val vacio get() = trazos.isEmpty() && textos.isEmpty() && imagenes.isEmpty() && tablas.isEmpty()
 
     fun transformado(origenX: Float, origenY: Float, factor: Float, dx: Float, dy: Float) = Contenido(
         trazos.map { it.transformado(origenX, origenY, factor, dx, dy) },
         textos.map { it.transformado(origenX, origenY, factor, dx, dy) },
         imagenes.map { it.transformado(origenX, origenY, factor, dx, dy) },
+        tablas.map { it.transformado(origenX, origenY, factor, dx, dy) },
     )
 }
 
@@ -170,10 +172,11 @@ data class Pagina(
     // 0 = el tamaño del documento
     val ancho: Float = 0f,
     val alto: Float = 0f,
+    val tablas: List<Tabla> = emptyList(),
 ) {
-    val vacia get() = trazos.isEmpty() && textos.isEmpty() && imagenes.isEmpty() && pdf == null
+    val vacia get() = trazos.isEmpty() && textos.isEmpty() && imagenes.isEmpty() && tablas.isEmpty() && pdf == null
     val tieneAdjuntos get() = pdf != null || imagenes.isNotEmpty()
-    fun huella(): Int = trazos.fold(31 * textos.hashCode() + 17 * imagenes.hashCode() + pdf.hashCode()) { h, t -> 31 * h + t.huella() }
+    fun huella(): Int = trazos.fold(31 * textos.hashCode() + 17 * imagenes.hashCode() + 13 * tablas.hashCode() + pdf.hashCode()) { h, t -> 31 * h + t.huella() }
 }
 
 @Serializable

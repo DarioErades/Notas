@@ -573,6 +573,7 @@ fun PantallaEditor(app: Aplicacion, notaId: String, alSalir: () -> Unit) {
             is ContenidoAdicion.DeTexto -> lienzo.insertarTexto(indice, contenido.texto)
             is ContenidoAdicion.DeImagen -> lienzo.insertarImagenEn(indice, contenido.imagen)
             is ContenidoAdicion.DeTrazo -> lienzo.insertarTrazo(indice, contenido.trazo)
+            is ContenidoAdicion.DeTabla -> lienzo.insertarTablaEn(indice, contenido.tabla)
             null -> Unit
         }
         return true
@@ -657,6 +658,10 @@ fun PantallaEditor(app: Aplicacion, notaId: String, alSalir: () -> Unit) {
             override fun alCambiarZoom(porcentaje: Int, bloqueado: Boolean) {
                 zoomPorcentaje = porcentaje
                 zoomBloqueado = bloqueado
+            }
+
+            override fun alNoCaberTabla() {
+                avisar("No cabe más en la hoja: haz la tabla más pequeña con el lazo")
             }
         }
         onDispose { lienzo.oyente = null }
@@ -1077,10 +1082,9 @@ fun PantallaEditor(app: Aplicacion, notaId: String, alSalir: () -> Unit) {
         }) { imagenARecortar = null }
     }
     if (insertandoTabla) {
-        val anchoPagina = documentoActual?.takeIf { !it.esPizarra }?.anchoMaximo
-        DialogoTabla(anchoPagina, { filas, columnas, ancho, alto ->
-            val cfg = preferencias.config(Utensilio.FIGURA)
-            lienzo.insertarTabla(filas, columnas, ancho, alto, cfg.color, cfg.grosor)
+        val cfg = preferencias.config(Utensilio.FIGURA)
+        DialogoTabla(cfg.color, cfg.grosor, { tabla ->
+            lienzo.insertarTabla(tabla)
             insertandoTabla = false
         }) { insertandoTabla = false }
     }

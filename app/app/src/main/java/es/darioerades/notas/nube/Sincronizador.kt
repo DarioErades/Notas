@@ -10,10 +10,12 @@ import es.darioerades.notas.datos.Herramienta
 import es.darioerades.notas.datos.Imagen
 import es.darioerades.notas.datos.Pagina
 import es.darioerades.notas.datos.Repositorio
+import es.darioerades.notas.datos.Tabla
 import es.darioerades.notas.datos.Texto
 import es.darioerades.notas.datos.TipoDocumento
 import es.darioerades.notas.datos.Trazo
 import es.darioerades.notas.datos.TipoFigura
+import es.darioerades.notas.datos.TipoTabla
 import es.darioerades.notas.lienzo.Geometria
 import es.darioerades.notas.lienzo.Renderizador
 import kotlinx.coroutines.CancellationException
@@ -49,6 +51,22 @@ sealed interface ContenidoAdicion {
     data class DeTexto(val texto: Texto) : ContenidoAdicion
     data class DeImagen(val imagen: Imagen) : ContenidoAdicion
     data class DeTrazo(val trazo: Trazo) : ContenidoAdicion
+    data class DeTabla(val tabla: Tabla) : ContenidoAdicion
+}
+
+private fun tablaPedida(p: TablaPedida, x: Float, y: Float, color: Int, renderizador: Renderizador): Tabla? {
+    val columnas = p.celdas.maxOfOrNull { it.size } ?: return null
+    if (columnas == 0) return null
+    val celdas = p.celdas.map { fila -> List(columnas) { fila.getOrElse(it) { "" } } }
+    val anchos = List(columnas) { c ->
+        val medido = celdas.maxOf { renderizador.medirAncho(it[c], p.altoFila * 0.5f, "sans") } + p.altoFila * 0.5f
+        when (p.tipo) {
+            TipoTabla.PROCESOS -> if (c < p.fijas) maxOf(p.altoFila * 1.44f, medido) else p.altoFila
+            TipoTabla.VERDAD -> maxOf(if (c < p.fijas) p.altoFila * 1.4f else p.altoFila * 2.6f, medido)
+            TipoTabla.LIBRE -> maxOf(p.anchoCelda ?: (p.altoFila * 2), medido)
+        }
+    }
+    return Tabla(p.tipo, x, y, celdas, anchos, p.altoFila, color, fijas = p.fijas, cabecera = p.cabecera)
 }
 
 /** Calcula el Texto, la Imagen o el Trazo de una adición: en la posición y el tamaño que se hayan
@@ -63,7 +81,8 @@ fun construirContenidoAdicion(documento: Documento, indice: Int, adicion: Adicio
     val margen = ancho * 0.06f
     val limites = pagina.trazos.map { it.limites } +
         pagina.textos.map { renderizador.limitesTexto(it) } +
-        pagina.imagenes.map { RectF(it.x, it.y, it.x + it.ancho, it.y + it.alto) }
+        pagina.imagenes.map { RectF(it.x, it.y, it.x + it.ancho, it.y + it.alto) } +
+        pagina.tablas.map { it.limites }
     val yPorDefecto = (limites.maxOfOrNull { it.bottom } ?: 0f) + margen
     val x = adicion.x ?: margen
     val y = adicion.y ?: yPorDefecto
@@ -92,6 +111,10 @@ fun construirContenidoAdicion(documento: Documento, indice: Int, adicion: Adicio
             val y1 = adicion.y1 ?: (y + ancho * 0.25f)
             val grosor = adicion.grosor ?: 6f
             ContenidoAdicion.DeTrazo(Geometria.trazoFigura(Herramienta.FIGURA, color, grosor, Geometria.parametros(tipo, x, y, x1, y1)))
+        }
+        "tabla" -> {
+            val tabla = adicion.tabla?.let { tablaPedida(it, x, y, color, renderizador) } ?: return null
+            ContenidoAdicion.DeTabla(if (documento.esPizarra) tabla else tabla.ajustada((ancho - x - margen / 2).coerceAtLeast(200f)))
         }
         "trazo" -> {
             val plano = adicion.puntos?.takeIf { it.size >= 4 && it.size % 2 == 0 } ?: return null
@@ -262,6 +285,7 @@ class Sincronizador(private val app: Aplicacion, private val repositorio: Reposi
             is ContenidoAdicion.DeTexto -> pagina.copy(textos = pagina.textos + contenido.texto)
             is ContenidoAdicion.DeImagen -> pagina.copy(imagenes = pagina.imagenes + contenido.imagen)
             is ContenidoAdicion.DeTrazo -> pagina.copy(trazos = pagina.trazos + contenido.trazo)
+            is ContenidoAdicion.DeTabla -> pagina.copy(tablas = pagina.tablas + contenido.tabla)
         }
         val nuevoDocumento = doc.copy(paginas = paginas.toMutableList().apply { set(indice, nueva) })
         repositorio.guardarDocumento(adicion.notaId, nuevoDocumento)
@@ -421,7 +445,7 @@ class Sincronizador(private val app: Aplicacion, private val repositorio: Reposi
         val textos = paginas.mapIndexed { i, pagina ->
             textosReconocidos[huellas[i]] ?: run {
                 val manuscrito = if (app.ajustes.actual.reconocerAlSincronizar) app.reconocedor.reconocer(pagina.trazos) else ""
-                val texto = (listOfNotNull(manuscrito) + pagina.textos.map { it.contenido }).filter { it.isNotBlank() }.joinToString("\n")
+                val texto = (listOfNotNull(manuscrito) + pagina.textos.map { it.contenido } + pagina.tablas.map { it.comoTexto() }).filter { it.isNotBlank() }.joinToString("\n")
                 if (manuscrito != null) textosReconocidos[huellas[i]] = texto
                 texto
             }

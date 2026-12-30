@@ -173,9 +173,12 @@ export const crearPaginas = (usuario, id, cantidad) => enSerie(async () => {
   return numeros;
 });
 
-export async function listarAdiciones(usuario) {
+// Las apps anteriores no saben pintar tablas y las darían por hechas: no se les mandan, esperan a que se actualice
+export const VERSION_TABLAS = 70;
+
+export async function listarAdiciones(usuario, version) {
   const propio = limpiarUsuario(usuario);
-  return (await leerAdiciones()).filter(a => a.usuario === propio);
+  return (await leerAdiciones()).filter(a => a.usuario === propio && (a.tipo !== "tabla" || Number(version) >= VERSION_TABLAS));
 }
 
 export const confirmarAdicion = (usuario, adicionId) => enSerie(async () => {

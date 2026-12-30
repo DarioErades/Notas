@@ -6,6 +6,7 @@ import * as almacen from "./almacen.js";
 import * as apuntes from "./apuntes.js";
 import * as recortes from "./recortes.js";
 import * as drive from "./drive.js";
+import * as tablas from "./tablas.js";
 
 const imagenPng = png => ({ type: "image", data: png.toString("base64"), mimeType: "image/png" });
 const fallo = e => ({ content: [{ type: "text", text: e.message }], isError: true });
@@ -120,7 +121,7 @@ function crearServidor() {
         "Coordenadas: (0,0) es la esquina superior izquierda de la página y las unidades crecen hacia la derecha y " +
         "hacia abajo. Una hoja A4 vertical mide unas 1240x1754 unidades (otros tamaños son proporcionales); mira la " +
         "imagen de la página con ver_nota/ultima_nota para calcular a ojo dónde poner cada cosa. Si no se indica x/y, " +
-        "el contenido se coloca debajo de lo último que haya en la página.",
+        "el contenido se coloca debajo de lo último que haya en la página. Para tablas usa crear_tabla, no las dibujes con líneas.",
       inputSchema: {
         id: z.string().describe("id de la nota"),
         usuario: z.string().describe(`Usuario de la tablet${NOMBRES}. Obligatorio, para saber en qué biblioteca escribir`),
@@ -210,6 +211,66 @@ function crearServidor() {
       }
       await almacen.anadirContenido(usuario, id, item);
       return { content: [mensaje(`Añadido a "${almacen.rutaTexto(meta)}". Se pintará en la tablet la próxima vez que sincronice.`), ...vistaPrevia] };
+    }
+  );
+
+  servidor.registerTool(
+    "crear_tabla",
+    {
+      description:
+        "Añade a una nota o pizarra una tabla interactiva, que en la tablet se mueve, se escala y crece con sus botones de añadir " +
+        "fila y columna. Tipos:\n" +
+        "- verdad: tabla de la verdad. Con las variables (1 a 4) salen todas las combinaciones, en el orden VVV, VVF, VFV… FFF; las " +
+        "columnas de las fórmulas quedan en blanco y el usuario pone V o F tocando cada celda.\n" +
+        "- procesos: planificación de CPU (FCFS, SJF, SRTF, Round Robin, prioridades…). Una fila por proceso con su llegada y su " +
+        "ráfaga, y una columna por unidad de tiempo. El usuario la rellena tocando: letra del proceso = ejecuta, guion = espera, " +
+        "vacía = no ha llegado o ya ha terminado. Pon el enunciado aparte (algoritmo, quantum, si es expropiativo, criterio de " +
+        "desempate y a qué columna corresponde cada llegada) con escribir_en_nota, encima de la tabla.\n" +
+        "- libre: tabla normal, en blanco para escribir a mano o con el texto que le des.\n" +
+        "Para corregir lo que ha rellenado el usuario, usa ver_nota: las celdas vienen exactas en el texto, además de en la imagen. " +
+        "No le des la solución al ponerle un ejercicio; para enseñar una tabla ya resuelta están valores y solucion.\n" +
+        "Coordenadas como en escribir_en_nota: una hoja A4 mide 1240x1754. Aparece cuando la tablet sincroniza. Necesita la app v70 o posterior.",
+      inputSchema: {
+        id: z.string().describe("id de la nota o pizarra"),
+        usuario: z.string().describe(`Usuario de la tablet${NOMBRES}`),
+        tipo: z.enum(tablas.TIPOS),
+        pagina: z.number().int().positive().optional().describe("Página (1 = primera). Por defecto, la última"),
+        x: z.number().optional().describe("Posición X de la esquina superior izquierda. Por defecto, el margen izquierdo"),
+        y: z.number().optional().describe("Posición Y. Por defecto, debajo de lo último que haya en la página"),
+        altoFila: z.number().min(20).max(300).optional().describe("Alto de cada fila en unidades; la letra va en proporción. Por defecto 50 (60 en las libres). En una hoja, si la tabla no cabe a lo ancho se reduce entera"),
+        color: z.string().regex(/^#[0-9a-f]{6}$/i).optional().describe("Color de las líneas y los datos en #rrggbb. Por defecto negro"),
+        variables: z.array(z.string().min(1)).max(tablas.MAX_VARIABLES).optional().describe("verdad: nombres de las variables, p. ej. [\"p\", \"q\", \"r\"]"),
+        formulas: z.array(z.string()).max(12).optional().describe("verdad: una columna por fórmula, en texto con símbolos Unicode (sin LaTeX), p. ej. [\"p ∧ q\", \"(p ∧ q) → ¬r\"]. Sin ellas, una columna sin título"),
+        valores: z.array(z.string()).optional().describe("verdad, solo para darla resuelta: por cada fórmula, sus V y F de arriba abajo, p. ej. [\"VFFF\"]"),
+        procesos: z.array(z.object({
+          nombre: z.string().min(1).max(4).describe("Corto, p. ej. A o P1"),
+          llegada: z.number().int().min(0),
+          rafaga: z.number().int().min(1),
+          prioridad: z.number().int().optional(),
+        })).max(20).optional().describe("procesos: los del ejercicio"),
+        instantes: z.number().int().min(1).max(100).optional().describe("procesos: cuántas columnas de tiempo. Por defecto, las justas hasta que acaban todos"),
+        primerInstante: z.number().int().min(0).max(1).optional().describe("procesos: número de la primera columna de tiempo. Por defecto 1"),
+        solucion: z.array(z.string()).optional().describe("procesos, solo para darla resuelta: por cada proceso, un carácter por columna: X ejecuta, - espera, espacio vacía. P. ej. [\"XXX\", \" --XX\"]"),
+        cabecera: z.array(z.string()).optional().describe("libre: títulos de las columnas"),
+        filas: z.array(z.array(z.string())).optional().describe("libre: contenido por filas, sin la cabecera; deja \"\" en lo que haya que rellenar"),
+        numFilas: z.number().int().min(1).max(100).optional().describe("libre: filas en total, sin contar la cabecera (las que falten van en blanco)"),
+        numColumnas: z.number().int().min(1).max(100).optional().describe("libre: columnas en total"),
+      },
+    },
+    async ({ id, usuario, pagina, x, y, altoFila, color, ...datos }) => {
+      try {
+        const meta = await almacen.leer(usuario, id);
+        if (!meta) throw new Error("No existe esa nota para ese usuario");
+        const tabla = { ...tablas.crear(datos), altoFila: altoFila ?? (datos.tipo === "libre" ? 60 : 50) };
+        await almacen.anadirContenido(usuario, id, { tipo: "tabla", pagina: pagina ?? null, x: x ?? null, y: y ?? null, color: color ?? "#1d1d1f", tabla });
+        const version = Number((await almacen.ultimaConsultaApuntes(usuario))?.version);
+        const aviso = version && version < almacen.VERSION_TABLAS
+          ? `\n\nOJO: la tablet tiene la versión ${version} de la app, que no sabe pintar tablas. Queda en cola hasta que se actualice (Ajustes → Buscar actualización).`
+          : "";
+        return { content: [mensaje(`Tabla añadida a "${almacen.rutaTexto(meta)}" (${tabla.celdas.length * tabla.altoFila} unidades de alto como mucho). Se pintará cuando la tablet sincronice.${aviso}\n\n${tablas.comoTexto(tabla)}`)] };
+      } catch (e) {
+        return fallo(e);
+      }
     }
   );
 

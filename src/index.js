@@ -74,7 +74,7 @@ r.get("/api/notas/borradas", exigirToken, envolver(async (req, res) => {
 }));
 
 r.get("/api/notas/adiciones", exigirToken, envolver(async (req, res) => {
-  res.json(await almacen.listarAdiciones(usuarioDe(req)));
+  res.json(await almacen.listarAdiciones(usuarioDe(req), req.get("x-version")));
 }));
 
 r.delete("/api/notas/adiciones/:adicionId", exigirToken, envolver(async (req, res) => {

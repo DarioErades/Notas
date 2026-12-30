@@ -26,7 +26,9 @@ import es.darioerades.notas.datos.Fondo
 import es.darioerades.notas.datos.Herramienta
 import es.darioerades.notas.datos.Pagina
 import es.darioerades.notas.datos.SEPARACION_PAGINAS
+import es.darioerades.notas.datos.Tabla
 import es.darioerades.notas.datos.Texto
+import es.darioerades.notas.datos.TipoTabla
 import es.darioerades.notas.datos.Trazo
 import es.darioerades.notas.datos.Utensilio
 import kotlin.math.abs
@@ -40,6 +42,7 @@ data class SeleccionLienzo(val pagina: Int, val contenido: Contenido, val limite
     val trazos get() = contenido.trazos
     val textos get() = contenido.textos
     val imagenes get() = contenido.imagenes
+    val tablas get() = contenido.tablas
 }
 
 /** Zoom y desplazamiento de la vista, para recordarlos entre notas */
@@ -58,6 +61,8 @@ class LienzoView(contexto: Context, private val render: Renderizador) : View(con
         fun alPedirSoltarFijada(rectPantalla: RectF?)
         fun alCambiarPagina(actual: Int, total: Int)
         fun alCambiarZoom(porcentaje: Int, bloqueado: Boolean)
+        /** La fila o columna pedida se saldría de la hoja */
+        fun alNoCaberTabla()
     }
 
     var oyente: Oyente? = null
@@ -103,8 +108,11 @@ class LienzoView(contexto: Context, private val render: Renderizador) : View(con
     private var despY = 0f
     private var zoomBloqueado = false
 
-    private enum class GestoDedos { NINGUNO, BORRAR, LAZO, VISTA, MOVER, VERTICE, IGNORADO }
-    private enum class AccionLapiz { NINGUNA, DIBUJAR, FIGURA, BORRAR, LAZO, MOVER, ESCALAR, ESCALAR_ANCHO, VERTICE, MOVER_FIJADA, ESCALAR_FIJADA }
+    private enum class GestoDedos { NINGUNO, BORRAR, RELLENAR, BOTON, LAZO, VISTA, MOVER, VERTICE, IGNORADO }
+    private enum class AccionLapiz { NINGUNA, DIBUJAR, FIGURA, BORRAR, RELLENAR, BOTON, LAZO, MOVER, ESCALAR, ESCALAR_ANCHO, VERTICE, MOVER_FIJADA, ESCALAR_FIJADA }
+
+    // Los que cambian el documento mientras duran, y se deshacen si resulta que era un deslizar con dos dedos
+    private val GestoDedos.edita get() = this == GestoDedos.BORRAR || this == GestoDedos.RELLENAR
 
     private var gesto = GestoDedos.NINGUNO
     private val dedos = HashMap<Int, PointF>()
@@ -132,6 +140,15 @@ class LienzoView(contexto: Context, private val render: Renderizador) : View(con
     private var borrarSoloLapiz = false
     // Al bajar el primer dedo se espera un poco por si llega un segundo (deslizar con dos dedos no debe borrar nada)
     private var borrarPendiente: Runnable? = null
+
+    /** Botón de debajo de una tabla: el que añade una fila (izquierda) o una columna (derecha) */
+    private class BotonTabla(val pagina: Int, val tabla: Int, val fila: Boolean, val rect: RectF)
+    private var botonPulsado: BotonTabla? = null
+    private val posBoton = PointF()
+    // Relleno en curso: la celda donde empezó, qué valor del ciclo se va poniendo y la última celda alcanzada
+    private class Relleno(val pagina: Int, val tabla: Int, val fila: Int, val columna: Int, val paso: Int) { var ultima = 0 }
+    private var relleno: Relleno? = null
+    private val inicioRelleno = PointF()
 
     private var seleccion: SeleccionLienzo? = null
     // Página y rectángulo marcados con el cuadrado, aunque dentro solo haya fondo (un PDF) y nada que seleccionar
@@ -290,12 +307,14 @@ class LienzoView(contexto: Context, private val render: Renderizador) : View(con
         val sinTrazos = quitar.trazos.toSet()
         val sinTextos = quitar.textos.toSet()
         val sinImagenes = quitar.imagenes.toSet()
+        val sinTablas = quitar.tablas.toSet()
         return conPagina(
             doc, indice,
             pagina.copy(
                 trazos = pagina.trazos.filter { it !in sinTrazos } + poner.trazos,
                 textos = pagina.textos.filter { it !in sinTextos } + poner.textos,
                 imagenes = pagina.imagenes.filter { it !in sinImagenes } + poner.imagenes,
+                tablas = pagina.tablas.filter { it !in sinTablas } + poner.tablas,
             ),
         )
     }
@@ -425,6 +444,11 @@ class LienzoView(contexto: Context, private val render: Renderizador) : View(con
         confirmar(conPagina(documento, pagina, documento.paginas[pagina].let { it.copy(imagenes = it.imagenes + imagen) }))
     }
 
+    fun insertarTablaEn(pagina: Int, tabla: Tabla) {
+        if (pagina > documento.paginas.lastIndex) return
+        confirmar(conPagina(documento, pagina, documento.paginas[pagina].let { it.copy(tablas = it.tablas + tabla) }))
+    }
+
     /** Coloca la imagen centrada en la vista y la deja seleccionada para moverla o escalarla */
     fun insertarImagen(archivo: String, anchoPx: Int, altoPx: Int) {
         if (anchoPx <= 0 || altoPx <= 0) return
@@ -471,7 +495,7 @@ class LienzoView(contexto: Context, private val render: Renderizador) : View(con
     /** Solo se puede estirar el ancho (sin tocar el tamaño de letra) cuando hay un único texto seleccionado */
     private fun textoUnicoSeleccionado(): Texto? {
         val sel = seleccion ?: return null
-        if (sel.trazos.isNotEmpty() || sel.imagenes.isNotEmpty()) return null
+        if (sel.trazos.isNotEmpty() || sel.imagenes.isNotEmpty() || sel.tablas.isNotEmpty()) return null
         return sel.textos.singleOrNull()
     }
 
@@ -480,7 +504,7 @@ class LienzoView(contexto: Context, private val render: Renderizador) : View(con
     /** Una figura seleccionada sola (sin nada más) cuyos vértices se pueden arrastrar */
     private fun figuraSeleccionada(): Trazo? {
         val sel = seleccion ?: return null
-        if (sel.textos.isNotEmpty() || sel.imagenes.isNotEmpty()) return null
+        if (sel.textos.isNotEmpty() || sel.imagenes.isNotEmpty() || sel.tablas.isNotEmpty()) return null
         return sel.trazos.singleOrNull()?.takeIf { Geometria.asas(it).isNotEmpty() }
     }
 
@@ -543,9 +567,20 @@ class LienzoView(contexto: Context, private val render: Renderizador) : View(con
             .filter { it.second < radio }
             .minByOrNull { it.second }
             ?.let { return Contenido(trazos = listOf(it.first)) }
+        pagina.tablas.lastOrNull { it.limites.contains(lx, ly) }?.let { return conLoEscrito(pagina, it) }
         pagina.imagenes.lastOrNull { lx >= it.x && lx <= it.x + it.ancho && ly >= it.y && ly <= it.y + it.alto }
             ?.let { return Contenido(imagenes = listOf(it)) }
         return null
+    }
+
+    /** La tabla con lo que se ha escrito encima, para que se muevan y escalen juntos */
+    private fun conLoEscrito(pagina: Pagina, tabla: Tabla): Contenido {
+        val r = tabla.limites
+        return Contenido(
+            pagina.trazos.filter { r.contains(it.limites.centerX(), it.limites.centerY()) },
+            pagina.textos.filter { t -> render.limitesTexto(t).let { r.contains(it.centerX(), it.centerY()) } },
+            tablas = listOf(tabla),
+        )
     }
 
     private fun limitesDe(contenido: Contenido): RectF {
@@ -553,6 +588,7 @@ class LienzoView(contexto: Context, private val render: Renderizador) : View(con
         contenido.trazos.forEach { r.union(it.limites) }
         contenido.textos.forEach { r.union(render.limitesTexto(it)) }
         contenido.imagenes.forEach { r.union(it.x, it.y, it.x + it.ancho, it.y + it.alto) }
+        contenido.tablas.forEach { r.union(it.limites) }
         return r
     }
 
@@ -623,24 +659,135 @@ class LienzoView(contexto: Context, private val render: Renderizador) : View(con
         seleccionar(sel.pagina, nuevo)
     }
 
-    /** Inserta una tabla de filas x columnas, con celdas del tamaño elegido, centrada en la vista, y la deja seleccionada */
-    fun insertarTabla(filas: Int, columnas: Int, anchoCelda: Float, altoCelda: Float, color: Int, grosor: Float) {
-        if (filas < 1 || columnas < 1) return
+    /** Inserta la tabla centrada en la vista (más pequeña si no cabe en la hoja) */
+    fun insertarTabla(tabla: Tabla) {
         val indice = paginaVisible()
-        val ancho = columnas * anchoCelda
-        val alto = filas * altoCelda
-        var x = mundoX(width / 2f) - documento.izquierda(indice) - ancho / 2
-        var y = mundoY(height / 2f) - documento.arriba(indice) - alto / 2
+        val pagina = documento.paginas[indice]
+        val margen = 24f
+        val t = if (documento.esPizarra) tabla else tabla.ajustada(documento.anchoDe(pagina) - margen * 2)
+        var x = mundoX(width / 2f) - documento.izquierda(indice) - t.ancho / 2
+        var y = mundoY(height / 2f) - documento.arriba(indice) - t.alto / 2
         if (!documento.esPizarra) {
-            val pagina = documento.paginas[indice]
-            x = x.coerceIn(0f, max(0f, documento.anchoDe(pagina) - ancho))
-            y = y.coerceIn(0f, max(0f, documento.altoDe(pagina) - alto))
+            x = x.coerceIn(margen, max(margen, documento.anchoDe(pagina) - t.ancho - margen))
+            y = y.coerceIn(margen, max(margen, documento.altoDe(pagina) - t.alto - margen))
         }
-        val tabla = Contenido(trazos = listOf(Trazo(Herramienta.FIGURA, color, grosor, Geometria.tabla(x, y, filas, columnas, anchoCelda, altoCelda))))
         soltarSeleccion()
-        confirmar(reemplazar(documento, indice, Contenido(), tabla))
-        seleccionar(indice, tabla)
+        insertarTablaEn(indice, t.copy(x = x, y = y))
     }
+
+    // region Tablas
+
+    private fun conTabla(indicePagina: Int, indice: Int, tabla: Tabla): Documento {
+        val pagina = documento.paginas[indicePagina]
+        return conPagina(documento, indicePagina, pagina.copy(tablas = pagina.tablas.toMutableList().also { it[indice] = tabla }))
+    }
+
+    /** La celda que se rellena tocándola que hay bajo un punto de la pantalla */
+    private fun celdaRellenable(sx: Float, sy: Float): Relleno? {
+        val indice = paginaEn(mundoY(sy))
+        val lx = mundoX(sx) - documento.izquierda(indice)
+        val ly = mundoY(sy) - documento.arriba(indice)
+        val tablas = documento.paginas[indice].tablas
+        for (i in tablas.indices.reversed()) {
+            val (f, c) = tablas[i].celdaEn(lx, ly) ?: continue
+            if (!tablas[i].rellenable(f, c)) return null
+            val ciclo = tablas[i].ciclo(f)
+            return Relleno(indice, i, f, c, ciclo.indexOf(tablas[i].siguiente(f, c)))
+        }
+        return null
+    }
+
+    private fun empezarRelleno(sx: Float, sy: Float) {
+        val r = celdaRellenable(sx, sy) ?: return
+        soltarSeleccion()
+        documentoAntesGesto = documento
+        relleno = r
+        val tabla = documento.paginas[r.pagina].tablas[r.tabla]
+        r.ultima = if (tabla.tipo == TipoTabla.VERDAD) r.fila else r.columna
+        ponerCelda(r, r.fila, r.columna)
+    }
+
+    private fun ponerCelda(r: Relleno, fila: Int, columna: Int) {
+        val tabla = documento.paginas[r.pagina].tablas[r.tabla]
+        val valor = tabla.ciclo(fila)[r.paso]
+        if (!tabla.rellenable(fila, columna) || tabla.valor(fila, columna) == valor) return
+        documento = conTabla(r.pagina, r.tabla, tabla.conValor(fila, columna, valor))
+        invalidarCache()
+    }
+
+    /** Al arrastrar se repite el valor: a lo largo del tiempo en los procesos, hacia abajo en la de la verdad */
+    private fun rellenarHasta(sx: Float, sy: Float) {
+        val r = relleno ?: return
+        val tabla = documento.paginas[r.pagina].tablas[r.tabla]
+        val vertical = tabla.tipo == TipoTabla.VERDAD
+        val px = if (vertical) tabla.x else (mundoX(sx) - documento.izquierda(r.pagina)).coerceIn(tabla.x, tabla.x + tabla.ancho - 0.5f)
+        val py = if (vertical) (mundoY(sy) - documento.arriba(r.pagina)).coerceIn(tabla.y, tabla.y + tabla.alto - 0.5f) else tabla.y
+        val (f, c) = tabla.celdaEn(px, py) ?: return
+        val actual = if (vertical) f else c
+        while (r.ultima != actual) {
+            r.ultima += if (actual > r.ultima) 1 else -1
+            if (vertical) ponerCelda(r, r.ultima, r.columna) else ponerCelda(r, r.fila, r.ultima)
+        }
+    }
+
+    /** Los botones de añadir fila y columna, justo debajo de cada tabla a la vista */
+    private fun botonesTablas(): List<BotonTabla> {
+        if (seleccion != null || documento.paginas.isEmpty()) return emptyList()
+        val visibles = if (documento.esPizarra) listOf(paginaActiva.coerceIn(0, documento.paginas.lastIndex)) else documento.paginas.indices.toList()
+        return visibles.flatMap { p ->
+            documento.paginas[p].tablas.flatMapIndexed { i, t ->
+                val izquierda = (t.x + documento.izquierda(p)) * escala + despX
+                val derecha = izquierda + t.ancho * escala
+                val arriba = (t.y + t.alto + documento.arriba(p)) * escala + despY + 4 * densidad
+                val abajo = arriba + 32 * densidad
+                // Con la tabla muy pequeña en pantalla se pisarían
+                val ancho = 92 * densidad
+                if (derecha - izquierda < ancho * (if (t.puedeCrecerFilas) 2 else 1) || arriba > height || abajo < 0) emptyList()
+                else listOfNotNull(
+                    if (t.puedeCrecerFilas) BotonTabla(p, i, true, RectF(izquierda, arriba, izquierda + ancho, abajo)) else null,
+                    BotonTabla(p, i, false, RectF(derecha - ancho, arriba, derecha, abajo)),
+                )
+            }
+        }
+    }
+
+    private fun botonEn(sx: Float, sy: Float) = botonesTablas().firstOrNull { it.rect.contains(sx, sy) }
+
+    private fun soltarBoton(sx: Float, sy: Float) {
+        val b = botonPulsado ?: return
+        botonPulsado = null
+        if (b.rect.contains(sx, sy)) ampliarTabla(b.pagina, b.tabla, b.fila)
+    }
+
+    private fun ampliarTabla(indicePagina: Int, indice: Int, fila: Boolean) {
+        val pagina = documento.paginas.getOrNull(indicePagina) ?: return
+        val tabla = pagina.tablas.getOrNull(indice) ?: return
+        val nueva = if (fila) tabla.conFila() else tabla.conColumna()
+        if (documento.esPizarra) return confirmar(conTabla(indicePagina, indice, nueva))
+        val sobra = nueva.x + nueva.ancho - documento.anchoDe(pagina)
+        if (nueva.y + nueva.alto > documento.altoDe(pagina) || nueva.ancho > documento.anchoDe(pagina)) {
+            oyente?.alNoCaberTabla()
+            return
+        }
+        if (fila || sobra <= 0f) return confirmar(conTabla(indicePagina, indice, nueva))
+        // No cabe por la derecha pero sí corriéndola a la izquierda, con lo que lleve escrito
+        val antes = conLoEscrito(pagina, tabla)
+        confirmar(reemplazar(documento, indicePagina, antes, antes.copy(tablas = listOf(nueva)).transformado(0f, 0f, 1f, -sobra, 0f)))
+    }
+
+    private fun dibujarBotonesTablas(canvas: Canvas) {
+        pintura.style = Paint.Style.FILL
+        pintura.textSize = 14 * densidad
+        for (b in botonesTablas()) {
+            val pulsado = botonPulsado?.let { it.pagina == b.pagina && it.tabla == b.tabla && it.fila == b.fila } == true
+            pintura.color = if (pulsado) colorAcento else if (papelOscuro) 0xFFA0A4AD.toInt() else 0xFF737883.toInt()
+            pintura.textAlign = if (b.fila) Paint.Align.LEFT else Paint.Align.RIGHT
+            canvas.drawText(if (b.fila) "+ Fila" else "+ Columna", if (b.fila) b.rect.left else b.rect.right, b.rect.centerY() - (pintura.ascent() + pintura.descent()) / 2, pintura)
+        }
+        pintura.textAlign = Paint.Align.LEFT
+    }
+
+    // endregion
 
     fun pegar() {
         val copiado = portapapeles ?: return
@@ -661,7 +808,7 @@ class LienzoView(contexto: Context, private val render: Renderizador) : View(con
 
     fun colorearSeleccion(nuevo: Int) {
         val sel = seleccion ?: return
-        val coloreado = sel.contenido.copy(trazos = sel.trazos.map { it.conColor(nuevo) }, textos = sel.textos.map { it.copy(color = nuevo) })
+        val coloreado = sel.contenido.copy(trazos = sel.trazos.map { it.conColor(nuevo) }, textos = sel.textos.map { it.copy(color = nuevo) }, tablas = sel.tablas.map { it.copy(color = nuevo) })
         confirmar(reemplazar(documento, sel.pagina, sel.contenido, coloreado))
         seleccionar(sel.pagina, coloreado)
     }
@@ -1021,7 +1168,8 @@ class LienzoView(contexto: Context, private val render: Renderizador) : View(con
         val id = e.getPointerId(i)
         if (esLapiz(e, i)) {
             if (idLapiz != -1) return
-            if (gesto == GestoDedos.BORRAR) { cancelarBorradoPendiente(); confirmarGesto() }
+            if (gesto.edita) { cancelarBorradoPendiente(); confirmarGesto() }
+            botonPulsado = null
             if (gesto == GestoDedos.LAZO) lazo.clear()
             if (gesto != GestoDedos.NINGUNO) gesto = GestoDedos.IGNORADO
             idLapiz = id
@@ -1035,7 +1183,8 @@ class LienzoView(contexto: Context, private val render: Renderizador) : View(con
             return
         }
         dedos[id] = PointF(e.getX(i), e.getY(i))
-        if (dedos.size > 1 && gesto == GestoDedos.BORRAR) {
+        if (dedos.size > 1) botonPulsado = null
+        if (dedos.size > 1 && gesto.edita) {
             // Ha llegado un segundo dedo: era el principio de un gesto de deslizar con dos dedos, no un borrado
             cancelarBorradoPendiente()
             revertirGesto()
@@ -1066,12 +1215,21 @@ class LienzoView(contexto: Context, private val render: Renderizador) : View(con
                 GestoDedos.MOVER
             }
             dedos.size == 1 -> {
+                val boton = if (sobreFijada) null else botonEn(e.getX(i), e.getY(i))
                 if (gesto == GestoDedos.IGNORADO || e.eventTime - ultimoLapiz < 500 || esPalma(e, i)) GestoDedos.IGNORADO
+                else if (boton != null) {
+                    botonPulsado = boton
+                    GestoDedos.BOTON
+                }
                 else if (sobreFijada || fueraDelPapel(e.getX(i), e.getY(i))) {
                     // Fuera del papel (o sobre el área fijada) no hay nada que borrar ni seleccionar: un dedo desplaza la vista
                     soltarSeleccion()
                     tomarReferencias()
                     GestoDedos.VISTA
+                } else if (utensilio != Utensilio.BORRADOR && celdaRellenable(e.getX(i), e.getY(i)) != null) {
+                    inicioRelleno.set(e.getX(i), e.getY(i))
+                    esperarSegundoDedo(id)
+                    GestoDedos.RELLENAR
                 } else if (accionDedo == AccionDedo.NADA) GestoDedos.IGNORADO
                 else if (accionDedo == AccionDedo.SELECCIONAR) {
                     // Un dedo selecciona como el lazo: un toque elige lo tocado, arrastrar rodea
@@ -1082,9 +1240,7 @@ class LienzoView(contexto: Context, private val render: Renderizador) : View(con
                 } else {
                     // Un dedo borra, tanto si es un toque como si se arrastra (como la goma del lápiz), pero
                     // se espera un poco antes de borrar nada por si es el principio de un deslizar con dos dedos
-                    val runnable = Runnable { dedos[id]?.let(::empezarBorradoDedo) }
-                    borrarPendiente = runnable
-                    postDelayed(runnable, RETRASO_BORRADO_DEDO)
+                    esperarSegundoDedo(id)
                     GestoDedos.BORRAR
                 }
             }
@@ -1115,6 +1271,20 @@ class LienzoView(contexto: Context, private val render: Renderizador) : View(con
         return lx < 0f || ly < 0f || lx > documento.anchoDe(pagina) || ly > documento.altoDe(pagina)
     }
 
+    private fun esperarSegundoDedo(id: Int) {
+        val runnable = Runnable { dedos[id]?.let(::empezarEdicionDedo) }
+        borrarPendiente = runnable
+        postDelayed(runnable, RETRASO_BORRADO_DEDO)
+    }
+
+    private fun empezarEdicionDedo(punto: PointF) {
+        if (gesto != GestoDedos.RELLENAR) return empezarBorradoDedo(punto)
+        borrarPendiente = null
+        // Desde donde bajó el dedo, aunque ya se haya movido mientras se esperaba al segundo
+        empezarRelleno(inicioRelleno.x, inicioRelleno.y)
+        rellenarHasta(punto.x, punto.y)
+    }
+
     private fun cancelarBorradoPendiente() {
         borrarPendiente?.let(::removeCallbacks)
         borrarPendiente = null
@@ -1140,6 +1310,10 @@ class LienzoView(contexto: Context, private val render: Renderizador) : View(con
                 }
                 moverLapiz(e.getX(i), e.getY(i), e.getPressure(i), e.eventTime)
             }
+        }
+        if (gesto == GestoDedos.RELLENAR && documentoAntesGesto != null) {
+            val i = dedos.keys.firstOrNull()?.let(e::findPointerIndex) ?: -1
+            if (i >= 0) rellenarHasta(e.getX(i), e.getY(i))
         }
         if (gesto == GestoDedos.BORRAR && documentoAntesGesto != null) {
             val id = dedos.keys.firstOrNull() ?: return
@@ -1216,9 +1390,13 @@ class LienzoView(contexto: Context, private val render: Renderizador) : View(con
             ultimoLapiz = e.eventTime
         } else if (dedos.remove(id) != null) {
             when (gesto) {
-                GestoDedos.BORRAR -> {
+                GestoDedos.BOTON -> {
+                    if (cancelado) botonPulsado = null else soltarBoton(e.getX(i), e.getY(i))
+                    gesto = GestoDedos.NINGUNO
+                }
+                GestoDedos.BORRAR, GestoDedos.RELLENAR -> {
                     cancelarBorradoPendiente()
-                    if (documentoAntesGesto == null && !cancelado) empezarBorradoDedo(PointF(e.getX(i), e.getY(i)))
+                    if (documentoAntesGesto == null && !cancelado) empezarEdicionDedo(PointF(e.getX(i), e.getY(i)))
                     if (cancelado) revertirGesto() else confirmarGesto()
                     posBorrador = null
                     gesto = if (dedos.isEmpty()) GestoDedos.NINGUNO else GestoDedos.IGNORADO
@@ -1250,9 +1428,9 @@ class LienzoView(contexto: Context, private val render: Renderizador) : View(con
             }
         }
         if (e.actionMasked == MotionEvent.ACTION_UP) {
-            if (gesto == GestoDedos.BORRAR) {
+            if (gesto.edita) {
                 cancelarBorradoPendiente()
-                if (documentoAntesGesto == null && !cancelado) empezarBorradoDedo(PointF(e.getX(i), e.getY(i)))
+                if (documentoAntesGesto == null && !cancelado) empezarEdicionDedo(PointF(e.getX(i), e.getY(i)))
                 if (cancelado) revertirGesto() else confirmarGesto()
             }
             dedos.clear()
@@ -1266,7 +1444,8 @@ class LienzoView(contexto: Context, private val render: Renderizador) : View(con
 
     private fun cancelarTodo() {
         if (idLapiz != -1) cancelarLapiz()
-        if (gesto == GestoDedos.BORRAR) { cancelarBorradoPendiente(); revertirGesto() }
+        if (gesto.edita) { cancelarBorradoPendiente(); revertirGesto() }
+        botonPulsado = null
         if (gesto == GestoDedos.MOVER) { movDx = 0f; movDy = 0f; notificarSeleccion() }
         if (gesto == GestoDedos.VERTICE) descartarEdicionFigura()
         if (gesto == GestoDedos.LAZO) lazo.clear()
@@ -1300,7 +1479,14 @@ class LienzoView(contexto: Context, private val render: Renderizador) : View(con
         val boton = e.buttonState and (MotionEvent.BUTTON_STYLUS_PRIMARY or MotionEvent.BUTTON_STYLUS_SECONDARY or MotionEvent.BUTTON_SECONDARY) != 0
         val sel = seleccion
         val asa = if (sel != null) asaEn(sx, sy) else null
+        val botonTabla = if (utensilio == Utensilio.BORRADOR || boton) null else botonEn(sx, sy)
         accion = when {
+            botonTabla != null -> {
+                botonPulsado = botonTabla
+                posBoton.set(sx, sy)
+                inicioTrazo = e.eventTime
+                AccionLapiz.BOTON
+            }
             // El botón del lápiz borra (como la goma), igual que la punta de borrador o el
             // utensilio Borrador seleccionado. Hay lápices que al pulsar el botón se anuncian como borrador
             boton || e.getToolType(i) == MotionEvent.TOOL_TYPE_ERASER || utensilio == Utensilio.BORRADOR -> {
@@ -1341,6 +1527,10 @@ class LienzoView(contexto: Context, private val render: Renderizador) : View(con
                 lazo.add(PointF(lx, ly))
                 AccionLapiz.FIGURA
             }
+            (utensilio == Utensilio.PLUMA || utensilio == Utensilio.LAPIZ) && celdaRellenable(sx, sy) != null -> {
+                empezarRelleno(sx, sy)
+                AccionLapiz.RELLENAR
+            }
             else -> {
                 soltarSeleccion()
                 puntos.limpiar()
@@ -1376,6 +1566,18 @@ class LienzoView(contexto: Context, private val render: Renderizador) : View(con
         when (accion) {
             AccionLapiz.DIBUJAR -> anadirPunto(lx, ly, presion, tiempo)
             AccionLapiz.BORRAR -> borrarEn(sx, sy)
+            AccionLapiz.RELLENAR -> rellenarHasta(sx, sy)
+            AccionLapiz.BOTON -> if (hypot(sx - posBoton.x, sy - posBoton.y) > 8 * densidad) {
+                // No era un toque: se está escribiendo debajo de la tabla
+                botonPulsado = null
+                accion = AccionLapiz.NINGUNA
+                if (utensilio == Utensilio.PLUMA || utensilio == Utensilio.LAPIZ || utensilio == Utensilio.RESALTADOR) {
+                    puntos.limpiar()
+                    anadirPunto(mundoX(posBoton.x) - documento.izquierda(paginaActiva), mundoY(posBoton.y) - documento.arriba(paginaActiva), presion, inicioTrazo)
+                    anadirPunto(lx, ly, presion, tiempo)
+                    accion = AccionLapiz.DIBUJAR
+                }
+            }
             AccionLapiz.FIGURA -> lazo[1].set(lx, ly)
             AccionLapiz.LAZO -> ampliarLazo(lx, ly)
             AccionLapiz.MOVER -> {
@@ -1478,7 +1680,8 @@ class LienzoView(contexto: Context, private val render: Renderizador) : View(con
                 val pagina = documento.paginas[paginaActiva]
                 confirmar(conPagina(documento, paginaActiva, pagina.copy(trazos = pagina.trazos + trazo)))
             }
-            AccionLapiz.BORRAR -> confirmarGesto()
+            AccionLapiz.BORRAR, AccionLapiz.RELLENAR -> confirmarGesto()
+            AccionLapiz.BOTON -> soltarBoton(posBoton.x, posBoton.y)
             AccionLapiz.LAZO -> terminarLazo()
             AccionLapiz.MOVER -> {
                 // Un toque (sin arrastrar) dentro de lo seleccionado con el lazo elige solo el elemento tocado
@@ -1500,7 +1703,8 @@ class LienzoView(contexto: Context, private val render: Renderizador) : View(con
     }
 
     private fun cancelarLapiz() {
-        if (accion == AccionLapiz.BORRAR) revertirGesto()
+        if (accion == AccionLapiz.BORRAR || accion == AccionLapiz.RELLENAR) revertirGesto()
+        botonPulsado = null
         fijadaAntes?.let {
             fijada = it
             fijadaAntes = null
@@ -1551,8 +1755,13 @@ class LienzoView(contexto: Context, private val render: Renderizador) : View(con
         if (textos.size != pagina.textos.size) cambiado = true
         val imagenes = pagina.imagenes.filterNot { !borrarSoloLapiz && it.matematica && RectF.intersects(RectF(it.x, it.y, it.x + it.ancho, it.y + it.alto), zona) }
         if (imagenes.size != pagina.imagenes.size) cambiado = true
+        // La goma no se come la tabla, solo lo rellenado en ella
+        val tablas = if (borrarSoloLapiz) pagina.tablas else pagina.tablas.map { t ->
+            val (f, c) = t.celdaEn(lx, ly) ?: return@map t
+            if (t.rellenable(f, c) && t.valor(f, c).isNotEmpty()) t.conValor(f, c, "").also { cambiado = true } else t
+        }
         if (cambiado) {
-            documento = conPagina(documento, indice, pagina.copy(trazos = trazos, textos = textos, imagenes = imagenes))
+            documento = conPagina(documento, indice, pagina.copy(trazos = trazos, textos = textos, imagenes = imagenes, tablas = tablas))
             invalidarCache()
         }
     }
@@ -1596,6 +1805,7 @@ class LienzoView(contexto: Context, private val render: Renderizador) : View(con
                 pagina.trazos.filter { Geometria.dentroDelLazo(it, poligono) },
                 pagina.textos.filter { render.limitesTexto(it).let { r -> Geometria.dentro(r.centerX(), r.centerY(), poligono) } },
                 pagina.imagenes.filter { Geometria.dentro(it.x + it.ancho / 2, it.y + it.alto / 2, poligono) },
+                pagina.tablas.filter { Geometria.dentro(it.x + it.ancho / 2, it.y + it.alto / 2, poligono) },
             ),
         )
         if (seleccionRectangular) elegirArea(poligono[0], poligono[2])
@@ -1610,7 +1820,7 @@ class LienzoView(contexto: Context, private val render: Renderizador) : View(con
         invalidate()
     }
 
-    private fun ocultos(): Set<Any> = seleccion?.let { (it.trazos + it.textos + it.contenido.imagenes).toSet() } ?: emptySet()
+    private fun ocultos(): Set<Any> = seleccion?.let { (it.trazos + it.textos + it.imagenes + it.tablas).toSet() } ?: emptySet()
 
     private fun dibujarContenido(canvas: Canvas) {
         val ocultos = ocultos()
@@ -1677,6 +1887,7 @@ class LienzoView(contexto: Context, private val render: Renderizador) : View(con
             canvas.scale(movFactor, movFactor)
             canvas.translate(-o.left, -o.top)
             sel.contenido.imagenes.forEach { render.dibujarImagen(canvas, it, escala * movFactor, sincrono = false, oscuro = papelOscuro) }
+            sel.tablas.forEach { render.dibujarTabla(canvas, it, papelOscuro) }
             val trazos = figuraEditada?.let { listOf(it) } ?: sel.trazos
             trazos.filter { it.herramienta == Herramienta.RESALTADOR }.forEach { render.dibujarTrazo(canvas, it, papelOscuro) }
             trazos.filter { it.herramienta != Herramienta.RESALTADOR }.forEach { render.dibujarTrazo(canvas, it, papelOscuro, cachear = it !== figuraEditada) }
@@ -1767,6 +1978,7 @@ class LienzoView(contexto: Context, private val render: Renderizador) : View(con
             }
         }
 
+        dibujarBotonesTablas(canvas)
         dibujarFijada(canvas)
 
         posBorrador?.let {

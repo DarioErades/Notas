@@ -19,12 +19,15 @@ import es.darioerades.notas.datos.ALTO_PAGINA
 import es.darioerades.notas.datos.ANCHO_PAGINA
 import es.darioerades.notas.datos.COLOR_LAPIZ
 import es.darioerades.notas.datos.Documento
+import es.darioerades.notas.datos.ESPERA
 import es.darioerades.notas.datos.Fondo
 import es.darioerades.notas.datos.FondoPdf
 import es.darioerades.notas.datos.Imagen
 import es.darioerades.notas.datos.Herramienta
 import es.darioerades.notas.datos.Pagina
+import es.darioerades.notas.datos.Tabla
 import es.darioerades.notas.datos.Texto
+import es.darioerades.notas.datos.TipoTabla
 import es.darioerades.notas.datos.Trazo
 import java.io.ByteArrayOutputStream
 import java.io.OutputStream
@@ -165,6 +168,7 @@ class Renderizador(private val contexto: Context, val adjuntos: Adjuntos) {
         pagina.trazos.forEach { r.union(it.limites) }
         pagina.textos.forEach { r.union(limitesTexto(it)) }
         pagina.imagenes.forEach { r.union(it.x, it.y, it.x + it.ancho, it.y + it.alto) }
+        pagina.tablas.forEach { r.union(it.limites) }
         return r
     }
 
@@ -190,6 +194,7 @@ class Renderizador(private val contexto: Context, val adjuntos: Adjuntos) {
             pagina.imagenes.filter { it !in ocultos }.forEach { dibujarImagen(canvas, it, escalaVista, sincrono, oscuro) }
         }
         if (tinta) {
+            pagina.tablas.filter { it !in ocultos }.forEach { dibujarTabla(canvas, it, oscuro) }
             val dibujables = pagina.trazos.filter { it !in ocultos && (visible == null || RectF.intersects(visible, it.limites)) }
             dibujables.filter { it.herramienta == Herramienta.RESALTADOR }.forEach { dibujarTrazo(canvas, it, oscuro) }
             dibujables.filter { it.herramienta != Herramienta.RESALTADOR }.forEach { dibujarTrazo(canvas, it, oscuro) }
@@ -335,6 +340,58 @@ class Renderizador(private val contexto: Context, val adjuntos: Adjuntos) {
         canvas.translate(texto.x, texto.y)
         maqueta.draw(canvas)
         canvas.restore()
+    }
+
+    fun dibujarTabla(canvas: Canvas, t: Tabla, oscuro: Boolean) {
+        val pin = pinceles.get()!!
+        val color = colorVisible(t.color, oscuro)
+        val relleno = pin.relleno
+        relleno.style = Paint.Style.FILL
+        val derecha = t.x + t.ancho
+        val abajo = t.y + t.alto
+        if (t.cabecera) {
+            relleno.color = (color and 0xFFFFFF) or 0x14000000
+            canvas.drawRect(t.x, t.y, derecha, t.y + t.altoFila, relleno)
+        }
+        val azul = if (oscuro) 0xFF8FA5FF.toInt() else 0xFF2F4FD0.toInt()
+        val margen = t.altoFila * 0.12f
+        t.celdas.forEachIndexed { f, fila ->
+            var x = t.x
+            val y = t.y + f * t.altoFila
+            fila.forEachIndexed { c, valor ->
+                val ancho = t.anchos[c]
+                if (valor.isNotEmpty()) {
+                    val tocada = t.rellenable(f, c)
+                    // En la planificación se tiñe lo que ejecuta la CPU, para verlo de un vistazo
+                    if (tocada && t.tipo == TipoTabla.PROCESOS && valor != ESPERA) {
+                        relleno.color = (azul and 0xFFFFFF) or 0x26000000
+                        canvas.drawRect(x, y, x + ancho, y + t.altoFila, relleno)
+                    }
+                    val p = pin.texto
+                    p.typeface = if (t.cabecera && f == 0) Typeface.DEFAULT_BOLD else Typeface.SANS_SERIF
+                    p.color = if (tocada) azul else color
+                    p.textSize = t.altoFila * 0.5f
+                    val medido = p.measureText(valor)
+                    val hueco = ancho - margen * 2
+                    if (medido > hueco) p.textSize *= hueco / medido
+                    canvas.drawText(valor, x + (ancho - p.measureText(valor)) / 2, y + (t.altoFila - p.ascent() - p.descent()) / 2, p)
+                }
+                x += ancho
+            }
+        }
+        val p = pin.trazo
+        p.pathEffect = null
+        p.strokeCap = Paint.Cap.SQUARE
+        p.strokeWidth = t.grosor
+        p.color = color
+        for (f in 0..t.filas) canvas.drawLine(t.x, t.y + f * t.altoFila, derecha, t.y + f * t.altoFila, p)
+        var x = t.x
+        for (c in 0..t.columnas) {
+            // Una raya más gruesa separa los datos de lo que hay que rellenar
+            p.strokeWidth = if (t.fijas > 0 && c == t.fijas) t.grosor * 2 else t.grosor
+            canvas.drawLine(x, t.y, x, abajo, p)
+            if (c < t.columnas) x += t.anchos[c]
+        }
     }
 
     fun medirAncho(contenido: String, tamano: Float, fuente: String): Float {

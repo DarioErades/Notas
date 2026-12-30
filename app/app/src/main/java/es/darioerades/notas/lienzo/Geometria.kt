@@ -195,31 +195,6 @@ object Geometria {
 
     // endregion
 
-    /** Tabla de filas x columnas como un solo trazo continuo. Recorre las líneas horizontales en zigzag
-     * (los tramos de unión van por el borde vertical, que ya se dibuja) y luego las verticales, con las
-     * uniones por el borde de abajo y de arriba: así no hay que levantar el "lápiz" y no se ve ningún tramo repetido. */
-    fun tabla(x0: Float, y0: Float, filas: Int, columnas: Int, ancho: Float, alto: Float): FloatArray {
-        val x1 = x0 + columnas * ancho
-        val y1 = y0 + filas * alto
-        val xy = ArrayList<Float>()
-        for (f in 0..filas) {
-            val y = y0 + f * alto
-            if (f % 2 == 0) xy += listOf(x0, y, x1, y) else xy += listOf(x1, y, x0, y)
-        }
-        // Tras los renglones se está en el borde de abajo: las columnas suben y bajan alternando
-        for (c in 0..columnas) {
-            val x = x0 + c * ancho
-            if (c % 2 == 0) xy += listOf(x, y1, x, y0) else xy += listOf(x, y0, x, y1)
-        }
-        val puntos = FloatArray(xy.size / 2 * 4)
-        for (i in 0 until xy.size / 2) {
-            puntos[i * 4] = xy[i * 2]
-            puntos[i * 4 + 1] = xy[i * 2 + 1]
-            puntos[i * 4 + 2] = 1f
-        }
-        return puntos
-    }
-
     private fun distancia2Segmento(px: Float, py: Float, ax: Float, ay: Float, bx: Float, by: Float): Float {
         val dx = bx - ax
         val dy = by - ay

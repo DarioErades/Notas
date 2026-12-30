@@ -2,6 +2,7 @@ package es.darioerades.notas.nube
 
 import es.darioerades.notas.BuildConfig
 import es.darioerades.notas.datos.Ajustes
+import es.darioerades.notas.datos.TipoTabla
 import es.darioerades.notas.datos.json
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -57,7 +58,7 @@ data class Adicion(
     val adicionId: String,
     val notaId: String,
     val pagina: Int? = null,
-    // texto, imagen, figura, trazo o pagina (solo asegura que la pizarra llega hasta esa página)
+    // texto, imagen, figura, trazo, tabla o pagina (solo asegura que la pizarra llega hasta esa página)
     val tipo: String,
     val contenido: String? = null,
     val color: String? = null,
@@ -78,6 +79,18 @@ data class Adicion(
     val puntos: List<Float>? = null,
     // Imagen que en realidad es texto (LaTeX renderizado en el servidor): la goma la borra como un trazo
     val borrable: Boolean = false,
+    val tabla: TablaPedida? = null,
+)
+
+/** Tabla pedida por MCP (crear_tabla): el servidor manda las celdas ya hechas, con su cabecera */
+@Serializable
+data class TablaPedida(
+    val tipo: TipoTabla,
+    val celdas: List<List<String>>,
+    val fijas: Int = 0,
+    val cabecera: Boolean = true,
+    val altoFila: Float = 50f,
+    val anchoCelda: Float? = null,
 )
 
 /** Apuntes maquetados por Claude (MCP crear_apuntes): un PDF que se convierte en nota nueva, o en
